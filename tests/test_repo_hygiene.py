@@ -58,14 +58,17 @@ def find_leaks(text: str, local_names: list[str], public: list[str] | None = Non
 
 
 def local_names() -> list[str]:
-    """The developer machine's user and host names.
+    """The developer machine's user name, host name and home-folder name.
+
+    The home-folder name can differ from the user name (an account renamed after it was made),
+    and it is part of every local path, so it is checked on its own too.
 
     Skipped on CI: a hosted runner's account is a generic word such as ``runner``, which the
     code base uses for its own purposes, and it identifies nobody.
     """
     if os.environ.get("CI"):
         return []
-    candidates = {getpass.getuser(), socket.gethostname(), os.environ.get("USERNAME", "")}
+    candidates = {getpass.getuser(), socket.gethostname(), os.environ.get("USERNAME", ""), Path.home().name}
     return sorted(name for name in candidates if name.strip())
 
 
@@ -128,6 +131,18 @@ def test_scanner_passes_clean_text(text: str) -> None:
 
 def test_scanner_flags_local_name_case_insensitively() -> None:
     assert find_leaks("built on WORKSTATION-7", ["workstation-7"]) != []
+
+
+def test_home_folder_name_is_a_local_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "Workbench Seven"
+    monkeypatch.delenv("CI", raising=False)
+
+    def fake_home(cls: type[Path]) -> Path:
+        return home
+
+    monkeypatch.setattr(Path, "home", classmethod(fake_home))
+    assert "Workbench Seven" in local_names()
+    assert find_leaks("made on Workbench Seven", local_names()) != []
 
 
 def test_public_author_name_is_not_a_leak_but_the_bare_user_name_is() -> None:
