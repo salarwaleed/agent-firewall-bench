@@ -3,10 +3,16 @@
 A small tool-call firewall for LLM agents, and a benchmark that measures it on
 [AgentDojo](https://github.com/ethz-spylab/agentdojo) with fixed, transfer and adaptive attacks.
 
-**Status: under construction.** This is the project skeleton. No firewall code and no results
-exist yet; this README is replaced with the full write-up once results are in.
+**Status: under construction.** No results exist yet; this README is replaced with the full
+write-up once results are in.
 
 Built with AI coding agents under my direction.
+
+## Results
+
+<!-- afb:results:start -->
+_No results yet. This block is written by `afb reproduce --mode sim` from the files in `results/`; do not edit it by hand._
+<!-- afb:results:end -->
 
 ## Development
 

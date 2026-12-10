@@ -89,5 +89,7 @@ known-first-party = ["agent_firewall_bench"]
 include = ["src", "tests"]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
+# agentdojo ships no type information; pyright reads its source instead.
+reportMissingTypeStubs = false
 venvPath = "."
 venv = ".venv"

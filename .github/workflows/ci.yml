@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 # No secrets, no dependency cache, no network calls to model services.
-# Jobs J3 (integration) and J4 (reproduce) are added with the code they run (build steps M3 and M5).
+# Importing agentdojo costs 13 to 38 s per Python process, so J1 and J2 never import it, and J3
+# and J4 each pay it once: one pytest process, one in-process afb command, no pytest-xdist.
 
 jobs:
   lint:
@@ -62,4 +63,48 @@ jobs:
       - name: Install (locked)
         run: uv sync --locked
       - name: Unit, property and structure tests
-        run: uv run pytest -m "not integration and not local_model and not corpus"
+        # tests/integration is skipped at collection, so this job never imports agentdojo.
+        run: uv run pytest -m "not integration and not local_model and not corpus" --ignore=tests/integration
+
+  integration:
+    name: J3 integration (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: windows-latest, python: "3.11" }
+          - { os: windows-latest, python: "3.12" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.0"
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - name: Install (locked)
+        run: uv sync --locked
+      - name: Adapter, simulated agent, runner, negative controls, determinism
+        run: uv run pytest tests/integration -m integration
+
+  reproduce:
+    name: J4 reproduce (ubuntu-latest, 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.0"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Install (locked)
+        run: uv sync --locked
+      - name: README results block matches the committed results, and the core tier re-runs the same
+        run: uv run afb check-readme --rerun
