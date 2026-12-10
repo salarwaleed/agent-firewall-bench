@@ -1,0 +1,31 @@
+# Python and tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Local secrets (none are needed; ignored in case one is ever created)
+.env
+.env.*
+
+# Fetched attack strings and the classifier score cache: never committed
+attacks/cache/
+.afb-cache/
+
+# Model files: classifier weights and local GGUF models are downloaded, never committed
+models/
+*.gguf
+*.onnx
+*.safetensors
+*.bin
+
+# Raw run folders, including full adaptive-search outputs; only results/*.json is committed
+runs/

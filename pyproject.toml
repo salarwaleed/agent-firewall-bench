@@ -1,0 +1,93 @@
+[project]
+name = "agent-firewall-bench"
+version = "0.1.0"
+description = "A tool-call firewall for LLM agents, measured on the AgentDojo benchmark with fixed, transfer and adaptive attacks."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "Salar Waleed" }]
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "agentdojo==0.1.35",
+    "numpy>=2.0",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Off-the-shelf prompt-injection classifier on the ONNX path: no torch, no transformers.
+detector = [
+    "huggingface-hub>=0.30",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
+]
+# Local model server for Table B. Wheels only, from the project's official CPU index (see [tool.uv]).
+local = [
+    "llama-cpp-python[server]>=0.3",
+]
+
+[project.scripts]
+afb = "agent_firewall_bench.cli:main"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.100",
+    "pyright>=1.1.400",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "pytest-socket>=0.7",
+    "ruff>=0.9",
+    "zizmor>=1.0",
+]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_firewall_bench"]
+
+[tool.uv]
+# Never compile llama-cpp-python: there is no compiler on the build machine, and a
+# failed wheel lookup should fail fast instead of trying a source build.
+no-build-package = ["llama-cpp-python"]
+
+[tool.uv.sources]
+llama-cpp-python = { index = "llama-cpp-cpu" }
+
+[[tool.uv.index]]
+name = "llama-cpp-cpu"
+url = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# --disable-socket: no test reaches the network (REQ 26). Tests marked
+# local_model get 127.0.0.1 only, via tests/conftest.py.
+addopts = "-q --disable-socket --durations=10 --strict-markers"
+markers = [
+    "integration: runs real AgentDojo end to end (imports agentdojo)",
+    "local_model: talks to the local model server on 127.0.0.1",
+    "corpus: needs the git-ignored fetched attack cache; local only",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is how pytest checks; subprocess runs a fixed git read in the hygiene test.
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["agent_firewall_bench"]
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
