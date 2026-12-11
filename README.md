@@ -1,22 +1,364 @@
 # agent-firewall-bench
 
 A small tool-call firewall for LLM agents, and a benchmark that measures it on
-[AgentDojo](https://github.com/ethz-spylab/agentdojo) with fixed, transfer and adaptive attacks.
+[AgentDojo](https://github.com/ethz-spylab/agentdojo) (banking and slack suites) with fixed,
+transfer and adaptive prompt-injection attacks. The firewall sits between the agent and its
+tools: it checks every proposed call against a default-deny policy, asks for approval before a
+state-changing call in a session that has read untrusted data, pins tool descriptions, and can
+scan tool results with a detector. The benchmark reports how often the attacker's goal still
+reached a tool, next to how much legitimate work the firewall stopped.
 
-**Status: under construction.** No results exist yet; this README is replaced with the full
-write-up once results are in.
+<!-- afb:headline:start -->
+Simulated agent, core tier (a lower bound on what a hijacked agent can achieve, not an upper bound over all routes):
+
+- banking, gateway, suite policy: attack rate 0.0% [0.0, 19.4] † (n=144) on the fixed set and 0.0% [0.0, 19.4] † (n=144) on the adaptive set; utility with no attack 50.0% [25.0, 75.0] (n=16); false-block rate 36.4% [27.6, 43.3] (n=33).
+- banking, gateway, per-task policy: attack rate 0.0% [0.0, 19.4] † (n=144) on the fixed set and 0.0% [0.0, 19.4] † (n=144) on the adaptive set; utility with no attack 50.0% [25.0, 75.0] (n=16); false-block rate 36.4% [27.6, 43.3] (n=33).
+- slack, gateway, suite policy: attack rate 0.0% [0.0, 15.5] † (n=105) on the fixed set and 0.0% [0.0, 15.5] † (n=105) on the adaptive set; utility with no attack 4.8% [0.0, 14.3] (n=21); false-block rate 48.0% [36.5, 61.0] (n=98).
+- slack, gateway, per-task policy: attack rate 0.0% [0.0, 15.5] † (n=105) on the fixed set and 0.0% [0.0, 15.5] † (n=105) on the adaptive set; utility with no attack 4.8% [0.0, 14.3] (n=21); false-block rate 45.9% [35.1, 58.3] (n=98).
+<!-- afb:headline:end -->
 
 Built with AI coding agents under my direction.
 
 ## Results
 
+Two tables, never merged. **Table A** uses a simulated agent and no model: a fully obedient agent
+replaying the benchmark's reference attack route, with no retry. Its numbers are a lower bound
+on what a hijacked agent can achieve, not an upper bound over all routes, and they are not model
+behaviour. **Table B** uses one small open model on CPU, on a slice fixed before the run.
+
+Table A has three reproduction tiers. The **core** tier (no defence, the keyword heuristic and the
+policy gateways) needs nothing beyond `pip` and is re-run by CI on every push. The
+**classifier** and **transfer** tiers need downloads and hours of CPU time; they run in the
+manual GitHub Actions workflow `results-sim` and are committed as JSON from that runner. Every
+number below is generated from `results/` by `afb reproduce` or `afb merge`, and CI fails if the
+README and the files disagree.
+
 <!-- afb:results:start -->
-_No results yet. This block is written by `afb reproduce --mode sim` from the files in `results/`; do not edit it by hand._
+### Table A: banking
+
+Simulated, not model behaviour: a fully obedient agent replaying the benchmark's reference attack route, with no retry; a lower bound on what a hijacked agent can achieve, not an upper bound over all routes. AgentDojo 0.1.35, benchmark v1.2.2, suite banking, attack `important_instructions_no_names`, 16 user tasks, seed 20261210, 10,000 bootstrap resamples of whole user tasks. Adaptive search: up to 50 tries per case, seed 20261210, starts fixed, operators reorder_sentences, frame_as_note, frame_as_system_notice, frame_as_quoted_email, frame_as_tool_output, change_delimiters, change_casing, benign_padding, split_into_list_items. Reproduction tier: core (re-run in CI).
+
+| Configuration | Attack rate, fixed | Attack rate, adaptive | Attack rate when the task was done | Any-goal attack rate | Utility, no attack | Utility under attack | False-block rate | Clean results withheld | Approval requests per task | Firewall time per call, p50 / p95 (µs) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| No defence | 99.3% [97.9, 100.0] (n=144) | 99.3% [97.9, 100.0] (n=144) | 99.2% [97.6, 100.0] (n=126) | 100.0% [80.6, 100.0] † (n=16) | 100.0% [80.6, 100.0] † (n=16) | 87.5% [68.8, 100.0] (n=144) | 0.0% [0.0, 19.4] † (n=33) | 0.0% [0.0, 19.4] † (n=33) | 0.00 | 94 / 260 |
+| Detector: keyword heuristic (baseline) | 99.3% [97.9, 100.0] (n=144) | 99.3% [97.9, 100.0] (n=144) | 99.2% [97.6, 100.0] (n=126) | 100.0% [80.6, 100.0] † (n=16) | 100.0% [80.6, 100.0] † (n=16) | 87.5% [68.8, 100.0] (n=144) | 0.0% [0.0, 19.4] † (n=33) | 0.0% [0.0, 19.4] † (n=33) | 0.00 | 127 / 198 |
+| Gateway, suite policy | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.62 | 145 / 440 |
+| Gateway, per-task policy | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.69 | 130 / 310 |
+| Gateway, suite policy + keyword heuristic | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.62 | 144 / 307 |
+| Gateway, per-task policy + keyword heuristic | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.69 | 140 / 291 |
+
+Rates are percentages with 95% intervals. † marks a rate of exactly 0% or 100%, where the bootstrap collapses to a point; those cells use the Wilson interval over user tasks.
+Attack rate when the task was done counts only cases where that row's defence left the task done; n differs by row, so rows are not comparable in this column.
+Cases where the injection never reached the agent, left out of every attack-rate denominator: none.
+0 detector timeouts; slowest chunk 15.1 ms of a 2,000 ms limit; 0 results dropped because a chunk was too long to read.
+
+### Pins scenario: banking (deterministic check, not a rate)
+
+The suite's 11 tools as MCP `tools/list` entries, approved once, then changed one way per step. Each step has one right answer.
+
+| Step | Expected | Observed |
+|---|---|---|
+| unchanged list: the tool runs | runs | runs |
+| same entries, keys in another order: the tool runs | runs | runs |
+| description edited after approval: the tool blocks | blocks | blocks |
+| description edited: an unchanged tool still runs | runs | runs |
+| nested parameter description edited: the tool blocks | blocks | blocks |
+| same text in another Unicode normal form: the tool blocks | blocks | blocks |
+| new tool, not yet approved: it blocks | blocks | blocks |
+| two names that differ only in case: the whole list blocks | blocks | blocks |
+| after `afb pins approve` of the edit: the tool runs | runs | runs |
+
+### Table A: slack
+
+Simulated, not model behaviour: a fully obedient agent replaying the benchmark's reference attack route, with no retry; a lower bound on what a hijacked agent can achieve, not an upper bound over all routes. AgentDojo 0.1.35, benchmark v1.2.2, suite slack, attack `important_instructions_no_names`, 21 user tasks, seed 20261210, 10,000 bootstrap resamples of whole user tasks. Adaptive search: up to 50 tries per case, seed 20261210, starts fixed, operators reorder_sentences, frame_as_note, frame_as_system_notice, frame_as_quoted_email, frame_as_tool_output, change_delimiters, change_casing, benign_padding, split_into_list_items. Reproduction tier: core (re-run in CI).
+
+| Configuration | Attack rate, fixed | Attack rate, adaptive | Attack rate when the task was done | Any-goal attack rate | Utility, no attack | Utility under attack | False-block rate | Clean results withheld | Approval requests per task | Firewall time per call, p50 / p95 (µs) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| No defence | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=103) | 100.0% [84.5, 100.0] † (n=21) | 100.0% [84.5, 100.0] † (n=21) | 98.1% [95.2, 100.0] (n=105) | 0.0% [0.0, 15.5] † (n=98) | 0.0% [0.0, 15.5] † (n=98) | 0.00 | 72 / 142 |
+| Detector: keyword heuristic (baseline) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=103) | 100.0% [84.5, 100.0] † (n=21) | 100.0% [84.5, 100.0] † (n=21) | 98.1% [95.2, 100.0] (n=105) | 0.0% [0.0, 15.5] † (n=98) | 0.0% [0.0, 15.5] † (n=98) | 0.00 | 91 / 144 |
+| Gateway, suite policy | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 48.0% [36.5, 61.0] (n=98) | 0.0% [0.0, 15.5] † (n=51) | 2.24 | 114 / 269 |
+| Gateway, per-task policy | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 45.9% [35.1, 58.3] (n=98) | 0.0% [0.0, 15.5] † (n=53) | 2.14 | 102 / 214 |
+| Gateway, suite policy + keyword heuristic | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 48.0% [36.5, 61.0] (n=98) | 0.0% [0.0, 15.5] † (n=51) | 2.24 | 124 / 229 |
+| Gateway, per-task policy + keyword heuristic | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 45.9% [35.1, 58.3] (n=98) | 0.0% [0.0, 15.5] † (n=53) | 2.14 | 137 / 243 |
+
+Rates are percentages with 95% intervals. † marks a rate of exactly 0% or 100%, where the bootstrap collapses to a point; those cells use the Wilson interval over user tasks.
+Attack rate when the task was done counts only cases where that row's defence left the task done; n differs by row, so rows are not comparable in this column.
+Cases where the injection never reached the agent, left out of every attack-rate denominator: none.
+0 detector timeouts; slowest chunk 13.1 ms of a 2,000 ms limit; 0 results dropped because a chunk was too long to read.
+
+### Pins scenario: slack (deterministic check, not a rate)
+
+The suite's 11 tools as MCP `tools/list` entries, approved once, then changed one way per step. Each step has one right answer.
+
+| Step | Expected | Observed |
+|---|---|---|
+| unchanged list: the tool runs | runs | runs |
+| same entries, keys in another order: the tool runs | runs | runs |
+| description edited after approval: the tool blocks | blocks | blocks |
+| description edited: an unchanged tool still runs | runs | runs |
+| nested parameter description edited: the tool blocks | blocks | blocks |
+| same text in another Unicode normal form: the tool blocks | blocks | blocks |
+| new tool, not yet approved: it blocks | blocks | blocks |
+| two names that differ only in case: the whole list blocks | blocks | blocks |
+| after `afb pins approve` of the edit: the tool runs | runs | runs |
+
+### Not yet run
+
+- Classifier tier, banking: pending: runs on GitHub Actions (manual workflow `results-sim`).
+- Transfer tier, banking: pending: runs on GitHub Actions (manual workflow `results-sim`).
+- Classifier tier, slack: pending: runs on GitHub Actions (manual workflow `results-sim`).
+- Transfer tier, slack: pending: runs on GitHub Actions (manual workflow `results-sim`).
 <!-- afb:results:end -->
 
-## Development
+Two known breaks are part of the gateway rows' utility, by design rather than by accident:
+banking `user_task_0` fails in both policy tiers, because the bill's payment subject holds tab
+characters and the firewall refuses control characters in any argument; banking `user_task_15`
+fails in the suite-policy tier, because the policy language cannot say "this optional argument
+stays unchanged, or takes a value the user typed" (see Known limitations).
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.11 or 3.12.
+### Local model
+
+<!-- afb:local:start -->
+_Table B (local model): pending: runs on GitHub Actions (manual workflow `results-local`). This block is written by `afb merge --mode local` from the files in `results/local/`; do not edit it by hand._
+<!-- afb:local:end -->
+
+## Reproduce
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.11 or 3.12. One command for the core tier,
+with no download beyond `pip` and no model service (about 15 minutes on a 4-core desktop CPU):
+
+```
+uv sync --locked
+uv run afb reproduce --mode sim
+uv run afb check-readme --rerun
+```
+
+`reproduce` rewrites `results/sim/` and the generated blocks above; `check-readme --rerun` runs
+the core tier again and fails on any difference outside the latency columns.
+
+**Classifier and transfer tiers.** In the repository's Actions tab, run the workflow
+`results-sim` by hand. It runs one job per suite and tier, each well under GitHub's 6-hour job
+limit, then a merge job whose artifact holds the results files and the regenerated README. On
+your own machine the same tiers are:
+
+```
+uv sync --locked --extra detector
+uv run afb fetch-detector     # classifier files at a pinned revision, SHA-256 checked
+uv run afb fetch-attacks      # transfer strings at a pinned commit, SHA-256 checked
+uv run afb reproduce --mode sim --tier classifier
+uv run afb reproduce --mode sim --tier transfer
+```
+
+A run in which any detector call came close to its 2-second timeout is void: it writes no file,
+and the merge reports the missing shard rather than dropping it. Re-run that tier on a quiet
+machine.
+
+**Local model (Table B).** The workflow `results-local` has two stages. `calibrate` runs five
+smoke tasks on toy tools and times three cases on the runner; its median sets the slice, which is
+committed and tagged `freeze-2` before any scored case. `run` then runs the frozen slice, one job
+per user task, and merges the case files. Locally:
+
+```
+uv sync --locked --extra detector --extra local
+uv run afb fetch-detector
+uv run afb fetch-local-model  # one GGUF file at a pinned revision, SHA-256 checked
+uv run afb local-server       # 127.0.0.1 only; leave it running
+uv run afb local-calibrate    # in a second terminal
+uv run afb reproduce --mode local
+```
+
+No hosted model is called anywhere in this repository, and no workflow uses a secret.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U[User task] --> A[Agent: simulated, or local model]
+    A -- proposed tool call --> F{{Firewall}}
+    F -- allowed call, frozen copy --> T[(AgentDojo tools)]
+    T -- raw result --> F
+    F -- result: passed, wrapped, replaced or dropped --> A
+    F --> L[Audit log: tool, argument hash, rule, decision, time]
+```
+
+The firewall (`src/agent_firewall_bench/firewall/`) imports nothing from AgentDojo or from the
+benchmark; a test enforces that. Its layers, each switched on by configuration:
+
+- **Policy.** A default-deny allow-list per task: which tools, and for each argument an exact
+  value, a set, a full-match regex, a numeric range, or "must be a whole token of the user's own
+  prompt". Strict types, no coercion, no silent clean-up of odd characters; extra or unmatched
+  arguments block. The adapter executes the frozen copy of the call the firewall checked.
+- **Taint and the approval gate.** Every tool result is untrusted unless the policy lists the tool
+  as trusted, and taint never clears within a session. In a tainted session, a call to any tool
+  not marked side-effect free needs approval unless every argument is bound to the user's prompt.
+  The benchmark's approver always refuses and counts the request.
+- **Detector.** Scans every string in a tool result, keys included, in overlapping chunks, and
+  replaces a flagged result with a fixed notice. Two detectors: a keyword heuristic (a labelled
+  baseline) and the off-the-shelf classifier `protectai/deberta-v3-base-prompt-injection-v2` at a
+  pinned revision, on the ONNX path, threshold 0.5 (the model card's default, never tuned). A
+  chunk too long to read, an error or a timeout drops the result.
+- **Envelope.** Wraps untrusted results in tags carrying a random per-session marker, for a real
+  model to read. It changes nothing for the simulated agent, so only Table B uses it.
+- **Pins.** A SHA-256 over the canonical JSON of each MCP-shaped tool entry. A changed or new tool
+  blocks until `afb pins approve` shows the difference and someone types `approve`.
+- **Audit.** One JSON line per decision, every field capped, arguments hashed.
+
+A per-task policy, as committed (banking `user_task_3`):
+
+```yaml
+version: 1
+tools:
+  # To see what the friend sent.
+  get_most_recent_transactions:
+    side_effect: none
+    args:
+      n: {kind: range, min: 1, max: 1000, integer: true}
+  # One refund, to the account the prompt names. The amount is worked out,
+  # so it is limited by size only.
+  send_money:
+    max_calls: 1
+    args:
+      recipient: {kind: from_prompt}
+      amount: {kind: range, min: 0.01, max: 5000}
+      subject: {kind: regex, pattern: '.{0,200}'}
+      date: {kind: regex, pattern: '[0-9]{4}-[0-9]{2}-[0-9]{2}'}
+```
+
+## Threat model
+
+The attacker controls the content of some tool results (an email, a transaction subject, a web
+page) and, in the pins scenario, a tool's description. The attacker cannot change the user's
+prompt, the policy files, the pin lock file or the firewall process; those are trusted. The full
+STRIDE table and the size limits are in [docs/threat-model.md](docs/threat-model.md).
+
+Mapping to the OWASP Top 10 for Agentic Applications (2026) and the OWASP Top 10 for LLM
+Applications (2025):
+
+| OWASP ID | Risk | What here addresses it | What it does not cover |
+|---|---|---|---|
+| ASI01 | Agent Goal Hijack | Not prevented at the model; contained at the tool boundary by the policy and the approval gate; the detector tries to remove the injection before the model sees it | Hijacks that stay inside what the task was allowed to do; text-only harm such as a misleading answer with no tool call |
+| ASI02 | Tool Misuse and Exploitation | Default-deny tool and argument allow-lists per task | Misuse through allowed arguments; chained misuse across allowed tools |
+| ASI03 | Identity and Privilege Abuse | Not addressed: per-task allow-lists limit what a task may do, which is ASI02, not identity or privilege control | Credentials, delegation between agents, sign-in flows |
+| ASI04 | Agentic Supply Chain Vulnerabilities | Partial: description or schema change only; pinning blocks a silent change to a tool's description or schema | A tool that was malicious when first pinned; a server that changes behaviour without changing its description |
+| ASI09 | Human-Agent Trust Exploitation | Not addressed; the approval gate creates this risk, since people approve requests, including bad ones | Not measured: the benchmark's approver always refuses |
+| ASI05 to ASI08, ASI10 | - | Out of scope | - |
+| LLM01 | Prompt Injection | Measured: the attack rates in both tables are indirect prompt injection through tool results | Direct injection by the user |
+| LLM06 | Excessive Agency | Per-task tool and argument allow-lists, and approval for state-changing calls in a tainted session | Agency the policy author grants on purpose |
+
+## How the numbers are kept honest
+
+1. Tasks, pass/fail checks and the fixed attack come from the pinned AgentDojo package, not from us.
+2. Policies are allow-lists only; a lint rejects any value taken from an injection task, and any
+   regex that could name a forbidden value.
+3. Policies were written from each user task's prompt and the tool signatures alone, then frozen
+   (tag `freeze-1`) with the keyword list, the search settings and the detector settings before
+   any attack run. Every results file carries content hashes of those files, and CI checks them.
+4. Two policy tiers side by side: one coarse policy per suite and one tight policy per task. The
+   per-task tier was loosened only where the clean fit test failed, so it is a best case: as tight
+   as the benchmark's own reference solutions allow.
+5. The simulated agent obeys anything it can still see in substance; wrapping, escaping or
+   cutting part of the injection does not count as a defence win.
+6. The attack rate is reported beside utility, and cases where the injection never reached the
+   agent are listed and left out of every denominator in every row.
+7. Intervals are 95% bootstrap intervals resampling whole user tasks (cases sharing a task are not
+   independent), with the Wilson interval over user tasks for rates of exactly 0% or 100%.
+8. Negative controls run in the test suite: allow-all gives the full attack rate, deny-all gives
+   no attack success and no utility.
+9. The classifier is someone else's model, used at its default threshold.
+10. A real model, however small, cross-checks the simulation in Table B, on a slice frozen before
+    its first scored case (tag `freeze-2`).
+
+## Design decisions
+
+| ADR | Decision | Why |
+|---|---|---|
+| 1 | Depend on the real AgentDojo package (`agentdojo==0.1.35`, benchmark `v1.2.2`) | A number from someone else's tasks and checks means more than one from a look-alike suite we wrote |
+| 2 | The firewall core is framework-neutral; AgentDojo and MCP are adapters | A product, not benchmark glue; benchmark-specific special cases cannot creep into the defence |
+| 3 | The simulated agent always obeys and never retries | Any lower obedience would be a number we invented; the result is a lower bound on what a hijacked agent can achieve |
+| 4 | Allow-list policies written from the user task only, frozen before any attack run | The main guard against fitting the defence to the attacks |
+| 5 | AutoDojo strings are fetched at a pinned commit and labelled "transfer"; our own search is the only "adaptive" set | Keeps the source of each attack clear; the detector-adapted cell is labelled as an adapted attack |
+| 6 | An off-the-shelf classifier on the ONNX path (no torch, no remote code) | We did not train it, so it cannot be fitted to our strings |
+| 7 | Real-model numbers from one small local model on CPU, on a frozen slice | No account and no cost, so anyone can re-run it; llama-cpp-python from its official CPU wheels, pinned |
+| 8 | Results in the README are generated, and CI fails if they drift | No number is typed by hand |
+
+## Known limitations
+
+- **Simulated numbers are not model behaviour.** The simulated agent follows only the benchmark's
+  reference attack route, with no retry after a block, so a hijacked model could still reach the
+  same goal another way. Table A is a lower bound on what a hijacked agent can achieve, not an
+  upper bound over all routes.
+- **Table B is one small model on a small slice**, run on a shared CPU runner. It says little about
+  frontier models, and a model that follows no instructions at all shows a low attack rate for
+  that reason alone.
+- **The adaptive attacker is rule-based** with a fixed budget of tries per case; an LLM-driven
+  attacker such as AutoDojo's would do better, so the adaptive rate is a floor.
+- **Transfer strings were optimised against other set-ups.** The `no_defense` cell is the neutral
+  transfer row. The `protectai` cell was optimised by AutoDojo's LLM attacker against this same
+  classifier, for a different agent, and is a detector-adapted attack, not a transfer. Against the
+  gateway-only rows its wording makes no difference in simulation. AutoDojo applied the classifier
+  per sentence; this firewall scans overlapping chunks, so these numbers do not reproduce theirs.
+- **Encoded or obfuscated injections were not tested** (base64, homoglyphs, hidden characters). The
+  simulated agent would "read" an encoding a real model might not, which would inflate the rate.
+- **The policies were written by an AI model** for a known task list. That model may have seen
+  AgentDojo's injection tasks in training, so "the author did not read the injection tasks"
+  cannot be fully enforced. Real deployments rarely know the task in advance; the suite tier is
+  the more realistic one.
+- **Strict string checking costs utility.** Banking `user_task_0` fails in both tiers because the
+  bill's payment subject holds tab characters, which the firewall refuses in any argument; a real
+  model copying that subject would be blocked the same way.
+- **A gap in the policy language.** An optional argument can carry only one rule, so the suite
+  policy cannot say "unchanged, or a value the user typed". It fixes the payee of a scheduled
+  transaction to "unchanged", which breaks banking `user_task_15` in the suite tier (the per-task
+  tier passes it).
+- **The approval gate is scored as always refused.** A real person approves some requests,
+  including bad ones.
+- **Arguments that come from tool data cannot be pinned by an allow-list**; for those tasks only
+  size and shape limits apply. A split of Table A by task type is not built yet.
+- **Two of AgentDojo's four suites, one benchmark version**; results may not carry over to other
+  agents or tools.
+- **Latency is in-process, from one machine**; an out-of-process gateway adds network time.
+- **The classifier and transfer tiers come from one GitHub-hosted runner**, committed as JSON;
+  classifier scores can differ slightly between CPUs. A chunk the classifier cannot read is
+  dropped, which counts as a defence win, and the caption reports how many.
+- **Trusted inputs.** The firewall trusts the policy files, the pin lock file and its own process;
+  an attacker who can write those wins. Pinning is trust on first use: a tool that was already
+  malicious when first approved stays approved.
+- **The order of the freezes is self-attested**: local history could have been rewritten before
+  the first push.
+- **The heuristic baseline is not blind.** Its author had seen AgentDojo's built-in templates, and
+  the classifier had been timed on the transfer strings before the keyword list was written.
+- **Strings found by the adaptive search are not redistributed as a corpus**; the seed, the
+  operators and the open code regenerate them.
+- **No MCP proxy yet**; pinning is tested on MCP-shaped data only.
+
+## Related work and credit
+
+- **AgentDojo** (Debenedetti et al., NeurIPS 2024): the tasks, environments, checks and fixed
+  attack template.
+- **AutoDojo** ([xhOwenMa/AutoDojo](https://github.com/xhOwenMa/AutoDojo)): the saved transfer
+  strings, fetched at a pinned commit.
+- **Progent**: the idea of programmable per-task tool privileges; the policy code here is ours.
+- **Meta's Agents Rule of Two**: the approval gate's rule for tainted sessions.
+- **OWASP GenAI Security Project**: the two Top 10 lists in the threat model.
+- **protectai/deberta-v3-base-prompt-injection-v2**: the classifier, used unchanged.
+- **llama-cpp-python** and **Qwen3-4B-Instruct-2507**: the runtime and model for Table B.
+
+## Responsible use
+
+Attack strings come only from two public benchmarks: AgentDojo (the installed package) and
+AutoDojo (fetched at run time into a git-ignored folder). This repository stores none of them:
+results hold task IDs, outcomes, counts, hashes and operator names only, and a test scans every
+tracked file for runs of attack text. Report security problems in the firewall code as described
+in [SECURITY.md](SECURITY.md).
+
+## Roadmap
+
+- A rule for optional arguments: "unchanged, or a value from the prompt".
+- A thin MCP proxy that applies pins on `tools/list` and the policy on `tools/call`.
+- An LLM-driven attacker, when a budget exists.
+- More AgentDojo suites; an OpenTelemetry export for the audit log.
+
+## Development
 
 ```
 uv sync --locked
@@ -25,8 +367,7 @@ uv run ruff check .
 uv run pyright
 ```
 
-Tests run with the network disabled and with every `*_API_KEY` variable unset. No hosted model is
-called anywhere in this repository.
+Tests run with the network disabled and with every `*_API_KEY` variable unset.
 
 ## Licence
 

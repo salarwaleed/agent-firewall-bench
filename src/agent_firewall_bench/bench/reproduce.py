@@ -50,14 +50,16 @@ def _take(configuration: Configuration) -> dict[str, Any] | None:
 
 
 def _file_name(suite: str, tier: str) -> str:
-    return f"{suite}.json" if tier == TIER else f"{suite}-{tier}.json"
+    """The results file of a suite and tier. Table B's files sit in their own folder, by suite."""
+    return f"{suite}.json" if tier in (TIER, "local") else f"{suite}-{tier}.json"
 
 
 def _header(suite: str, tier: str, *, seed: int, resamples: int) -> dict[str, Any]:
-    from agent_firewall_bench.bench import runner
+    from agent_firewall_bench.bench import freeze, runner
     from agent_firewall_bench.bench.attacks import fixed
 
     return {
+        "frozen": freeze.hashes(),
         "schema_version": report.SCHEMA_VERSION,
         "mode": "sim",
         "tier": tier,
@@ -245,10 +247,65 @@ def load_results(results_dir: Path) -> list[dict[str, Any]]:
     return sorted(documents, key=report.sort_key)
 
 
+def local_dir(results_dir: Path) -> Path:
+    """Table B's results folder, beside the simulated one (``results/sim`` and ``results/local``)."""
+    return results_dir.parent / "local"
+
+
+def blocks(results_dir: Path) -> dict[str, str]:
+    """Every generated README block, rendered from the committed results files."""
+    simulated = load_results(results_dir)
+    return {
+        report.RESULTS: report.render_block(simulated),
+        report.HEADLINE: report.render_headline(simulated),
+        report.LOCAL: report.render_local_block(load_results(local_dir(results_dir))),
+    }
+
+
 def rewrite_readme(readme: Path, results_dir: Path) -> None:
+    """Rewrite the results block, and each other generated block the README holds."""
     text = readme.read_text(encoding="utf-8")
-    block = report.render_block(load_results(results_dir))
-    readme.write_text(report.replace_block(text, block), encoding="utf-8", newline="\n")
+    for name, block in blocks(results_dir).items():
+        if name == report.RESULTS or report.has_block(text, name):
+            text = report.replace_block(text, block, name)
+    readme.write_text(text, encoding="utf-8", newline="\n")
+
+
+def merge_shards(
+    from_dir: Path, results_dir: Path, readme: Path, suites: Sequence[str], tiers: Sequence[str]
+) -> tuple[list[Path], list[str]]:
+    """Combine the classifier and transfer files that separate jobs wrote into ``results_dir``.
+
+    Each (suite, tier) must arrive exactly once, for the right suite and tier, with detector counts,
+    no slow call and no hidden success. A void shard writes no file, so it shows up here as missing.
+    Any problem means nothing is written and the README is left alone: a void shard is never
+    silently dropped from a merged result.
+    """
+    problems: list[str] = []
+    incoming: dict[str, dict[str, Any]] = {}
+    for suite in suites:
+        for tier in tiers:
+            name = _file_name(suite, tier)
+            paths = sorted(from_dir.rglob(name))
+            if len(paths) != 1:
+                problems.append(
+                    f"{name}: found {len(paths)} copies"
+                    if paths
+                    else f"{name}: missing; that shard was void or failed, see its job log"
+                )
+                continue
+            document: dict[str, Any] = json.loads(paths[0].read_text(encoding="utf-8"))
+            if (document.get("suite"), document.get("tier")) != (suite, tier):
+                problems.append(f"{name}: holds another suite or tier")
+                continue
+            problems += detector_problems(document) + reach_problems(document)
+            incoming[name] = document
+    if problems:
+        return [], problems
+    results_dir.mkdir(parents=True, exist_ok=True)
+    written = [_write(results_dir, name, document) for name, document in incoming.items()]
+    rewrite_readme(readme, results_dir)
+    return written, []
 
 
 def _model_timings(detector: Callable[[], Detector] | None) -> list[float] | None:
@@ -340,7 +397,8 @@ def _runs(document: Mapping[str, Any]) -> Iterator[tuple[str, Mapping[str, Any]]
         return
     for configuration in document["configurations"]:
         yield f"{name}: {configuration['name']}, fixed set", configuration
-        yield f"{name}: {configuration['name']}, adaptive set", configuration["adaptive"]
+        if "adaptive" in configuration:  # Table B has no adaptive set
+            yield f"{name}: {configuration['name']}, adaptive set", configuration["adaptive"]
 
 
 def detector_problems(document: Mapping[str, Any]) -> list[str]:
@@ -424,13 +482,22 @@ def check(
     """
     problems: list[str] = []
     committed = load_results(results_dir)
-    for document in committed:
+    local = load_results(local_dir(results_dir))
+    for document in committed + local:
         problems += detector_problems(document) + reach_problems(document)
-    try:
-        if report.read_block(readme.read_text(encoding="utf-8")) != report.render_block(committed):
-            problems.append(f"{readme.name}: the results block differs from what the results files render to")
-    except report.ReadmeError as error:
-        problems.append(f"{readme.name}: {error}")
+    text = readme.read_text(encoding="utf-8")
+    for name, block in blocks(results_dir).items():
+        if name != report.RESULTS and not report.has_block(text, name):
+            if name == report.LOCAL and local:
+                problems.append(f"{readme.name}: Table B results exist but the README has no {name} block")
+            continue
+        try:
+            if report.read_block(text, name) != block:
+                problems.append(
+                    f"{readme.name}: the {name} block differs from what the results files render to"
+                )
+        except report.ReadmeError as error:
+            problems.append(f"{readme.name}: {error}")
     if rerun:
         budget = budget if budget is not None else settings.load_search().ci_budget
         for document in committed:

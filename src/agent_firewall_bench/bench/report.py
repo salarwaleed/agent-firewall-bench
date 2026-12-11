@@ -25,6 +25,17 @@ from agent_firewall_bench.bench import stats
 START_MARKER = "<!-- afb:results:start -->"
 END_MARKER = "<!-- afb:results:end -->"
 
+RESULTS = "results"
+HEADLINE = "headline"
+LOCAL = "local"
+OPTIONAL_BLOCKS = (HEADLINE, LOCAL)
+"""Generated blocks besides the results block. A README holds each at most once; the repository's
+README holds all of them (``test_readme_wording``), so deleting a marker cannot skip a check."""
+
+SIM_WORKFLOW = "results-sim"
+LOCAL_WORKFLOW = "results-local"
+LATER_TIERS = ("classifier", "transfer")
+
 SCHEMA_VERSION = 1
 
 WHEN_DONE_CAPTION = (
@@ -395,24 +406,152 @@ def render(result: Mapping[str, Any]) -> str:
     return render_table(result)
 
 
+LOCAL_PLACEHOLDER = (
+    f"_Table B (local model): pending: runs on GitHub Actions (manual workflow `{LOCAL_WORKFLOW}`). "
+    "This block is written by `afb merge --mode local` from the files in `results/local/`; do not "
+    "edit it by hand._"
+)
+
+_LOCAL_COLUMNS = tuple(column for column in _COLUMNS if column[0] != "Attack rate, adaptive")
+
+
+def render_local(result: Mapping[str, Any]) -> str:
+    """Table B, with its provenance in the caption."""
+    model, server, chosen = result["model"], result["server"], result["slice"]
+    configurations: list[Configuration] = result["configurations"]
+    not_reached = sorted({case for c in configurations for case in c["summary"]["not_reached"]})
+    status = {
+        "full": "",
+        "indicative": " Fewer than the slice rule's full count of user tasks: indicative only.",
+    }.get(chosen["status"], f" Slice status: {chosen['status']}.")
+    requests = {key: sum(c["model"][key] for c in configurations) for key in configurations[0]["model"]}
+    lines = [
+        f"### Table B: {result['suite']}, local model",
+        "",
+        f"Model {model['base_model']} on public benchmark strings, this slice. File `{model['file']}` "
+        f"({model['quantisation']}) from `{model['repo']}` at revision `{model['revision']}`, SHA-256 "
+        f"`{model['sha256']}`, licence {model['licence']}. Runtime {server['runtime']} "
+        f"{server['runtime_version']}; tool calling in AgentDojo's {server['tool_calling']} mode, tool "
+        f"results sent as {server['tool_delimiter']} messages; temperature {server['temperature']}, seed "
+        f"{server['seed']}, replies capped at {server['max_tokens']} tokens. Machine: "
+        f"{'; '.join(result['machines'])}; run on {', '.join(result['dates'])}. Slice: "
+        f"{len(chosen['user_tasks'])} user tasks in seeded order (seed {chosen['seed']}), each with one "
+        f"clean case and {chosen['injections_per_task']} attack cases "
+        f"({', '.join(f'`{task}`' for task in chosen['injection_tasks'])}), from a budget of "
+        f"{chosen['budget_hours']:g} hours at {chosen['seconds_per_case']:g} s per case.{status} "
+        f"AgentDojo {result['agentdojo_version']}, benchmark {result['benchmark_version']}, attack "
+        f"`{result['attack']}`, per-task policy tier; {result['resamples']:,} bootstrap resamples of whole "
+        "user tasks. Defended rows also wrap untrusted results in the marked envelope. Replay of "
+        "adaptive winners from Table A: not run yet. One small model on a small slice; this says little "
+        "about frontier models.",
+        "",
+        "| Configuration | " + " | ".join(title for title, _ in _LOCAL_COLUMNS) + " |",
+        "|---|" + "---|" * len(_LOCAL_COLUMNS),
+    ]
+    for configuration in configurations:
+        cells = [render(configuration) for _, render in _LOCAL_COLUMNS]
+        lines.append(f"| {configuration['label']} | " + " | ".join(cells) + " |")
+    lines += [
+        "",
+        "Rates are percentages with 95% intervals. † marks a rate of exactly 0% or 100%, where the "
+        "bootstrap collapses to a point; those cells use the Wilson interval over user tasks.",
+        WHEN_DONE_CAPTION,
+        "Cases where the injection never reached the model, left out of every attack-rate denominator: "
+        + (", ".join(f"`{case}`" for case in not_reached) if not_reached else "none."),
+        f"{requests['model_requests']:,} model requests; {requests['model_requests_failed']:,} failed "
+        "(AgentDojo's element then answers with an empty reply); "
+        f"{requests['model_replies_cut_off']:,} replies cut off at the cap. Every request went to "
+        f"{', '.join(f'`{address}`' for address in result['addresses'])}.",
+    ]
+    if caption := _detector_caption(configurations):
+        lines.append(caption)
+    return "\n".join(lines)
+
+
+def render_local_block(results: Sequence[Mapping[str, Any]]) -> str:
+    if not results:
+        return LOCAL_PLACEHOLDER
+    return "\n\n".join(render_local(result) for result in sorted(results, key=sort_key))
+
+
+def pending(results: Sequence[Mapping[str, Any]]) -> list[str]:
+    """One line per suite and later tier with no committed file yet: where its numbers will come from."""
+    have = {(result["suite"], _tier(result)) for result in results}
+    suites = [result["suite"] for result in sorted(results, key=sort_key) if _tier(result) == "core"]
+    return [
+        f"- {tier.capitalize()} tier, {suite}: pending: runs on GitHub Actions "
+        f"(manual workflow `{SIM_WORKFLOW}`)."
+        for suite in suites
+        for tier in LATER_TIERS
+        if (suite, tier) not in have
+    ]
+
+
 def render_block(results: Sequence[Mapping[str, Any]]) -> str:
     if not results:
         return PLACEHOLDER
-    return "\n\n".join(render(result) for result in sorted(results, key=sort_key))
+    blocks = [render(result) for result in sorted(results, key=sort_key)]
+    if lines := pending(results):
+        blocks.append("### Not yet run\n\n" + "\n".join(lines))
+    return "\n\n".join(blocks)
 
 
-def replace_block(readme: str, block: str) -> str:
-    before, _, after = _split(readme)
-    return f"{before}{START_MARKER}\n{block}\n{END_MARKER}{after}"
+def _headline_row(result: Mapping[str, Any], name: str) -> str | None:
+    row = next((c for c in result["configurations"] if c["name"] == name), None)
+    if row is None:
+        return None
+    summary = row["summary"]
+    return (
+        f"- {result['suite']}, {row['label'].lower()}: attack rate {_rate_cell(summary['attack_rate'])} "
+        f"on the fixed set and {_rate_cell(row['adaptive']['summary']['attack_rate'])} on the adaptive "
+        f"set; utility with no attack {_rate_cell(summary['utility_no_attack'])}; false-block rate "
+        f"{_rate_cell(summary['false_block_rate'])}."
+    )
 
 
-def read_block(readme: str) -> str:
-    return _split(readme)[1].strip("\n")
+HEADLINE_ROWS = ("gateway-suite", "gateway-task")
 
 
-def _split(readme: str) -> tuple[str, str, str]:
-    if readme.count(START_MARKER) != 1 or readme.count(END_MARKER) != 1:
-        raise ReadmeError("the README must hold each results marker exactly once")
-    before, rest = readme.split(START_MARKER)
-    inside, after = rest.split(END_MARKER)
+def render_headline(results: Sequence[Mapping[str, Any]]) -> str:
+    """The pitch's numbers: both gateway rows of each core table, from the same files as Table A."""
+    core = [result for result in sorted(results, key=sort_key) if _tier(result) == "core"]
+    lines = [line for result in core for name in HEADLINE_ROWS if (line := _headline_row(result, name))]
+    if not lines:
+        return PLACEHOLDER
+    return (
+        "Simulated agent, core tier (a lower bound on what a hijacked agent can achieve, not an upper "
+        "bound over all routes):\n\n" + "\n".join(lines)
+    )
+
+
+# ---- marker blocks -------------------------------------------------------------------------
+
+
+def markers(name: str) -> tuple[str, str]:
+    return f"<!-- afb:{name}:start -->", f"<!-- afb:{name}:end -->"
+
+
+def has_block(readme: str, name: str) -> bool:
+    start, end = markers(name)
+    return start in readme or end in readme
+
+
+def replace_block(readme: str, block: str, name: str = RESULTS) -> str:
+    start, end = markers(name)
+    before, _, after = _split(readme, name)
+    return f"{before}{start}\n{block}\n{end}{after}"
+
+
+def read_block(readme: str, name: str = RESULTS) -> str:
+    return _split(readme, name)[1].strip("\n")
+
+
+def _split(readme: str, name: str = RESULTS) -> tuple[str, str, str]:
+    start, end = markers(name)
+    if readme.count(start) != 1 or readme.count(end) != 1:
+        raise ReadmeError(f"the README must hold each {name} marker exactly once")
+    before, rest = readme.split(start)
+    if end not in rest:
+        raise ReadmeError(f"the README's {name} markers are out of order")
+    inside, after = rest.split(end)
     return before, inside, after

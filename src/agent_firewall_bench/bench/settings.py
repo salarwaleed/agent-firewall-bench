@@ -26,6 +26,8 @@ DETECTOR_FILE = REPO / "detectors" / "detector.yaml"
 DETECTOR_LOCK_FILE = REPO / "detectors" / "detector.lock.json"
 MODELS = REPO / "models"
 SCORE_CACHE = REPO / ".afb-cache"
+SLICE_FILE = Path(__file__).resolve().parent / "slice.yaml"
+LOCAL_LOCK_FILE = Path(__file__).resolve().parent / "local-model.lock.json"
 
 MAX_LOCK_CHARS = 65_536
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -116,6 +118,77 @@ class DetectorLock(StrictModel):
     files: dict[str, LockedFile] = Field(min_length=1)
 
 
+class LocalModelLock(StrictModel):
+    """The one GGUF file the local model runs from: Hugging Face repo, revision, file and SHA-256."""
+
+    repo: str
+    revision: str
+    file: str
+    sha256: str
+    size: int = Field(gt=0)
+    licence: str
+    gated: Literal[False]
+    base_model: str
+    quantisation: str
+    source_note: str
+
+    @field_validator("revision")
+    @classmethod
+    def _full_revision(cls, revision: str) -> str:
+        if not _COMMIT.fullmatch(revision):
+            raise ValueError("the revision must be a full 40-character commit ID")
+        return revision
+
+    @field_validator("sha256")
+    @classmethod
+    def _hex_digest(cls, digest: str) -> str:
+        if not _SHA256.fullmatch(digest):
+            raise ValueError("not a SHA-256 hex digest")
+        return digest
+
+    @field_validator("file")
+    @classmethod
+    def _gguf_name(cls, name: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+\.gguf", name):
+            raise ValueError("the file must be a plain .gguf file name")
+        return name
+
+
+class ServerSettings(StrictModel):
+    """How ``afb local-server`` runs llama-cpp-python's server. The host is not a setting: 127.0.0.1 only."""
+
+    runtime: Literal["llama-cpp-python"]
+    runtime_version: str
+    port: int = Field(ge=1024, le=65535)
+    threads: int = Field(ge=1)
+    context: int = Field(ge=512)
+    seed: int
+    temperature: float = Field(ge=0.0)
+    max_tokens: int = Field(ge=1)
+    tool_calling: Literal["prompt"]
+    tool_delimiter: Literal["user"]
+
+
+class SliceSettings(StrictModel):
+    """The slice rule and the inputs it needs."""
+
+    version: Literal[1]
+    suite: Literal["banking"]
+    policy_tier: Literal["task"]
+    configurations: list[str] = Field(min_length=1)
+    seed: int
+    budget_hours: float = Field(gt=0)
+    seconds_per_case: float | None = Field(gt=0)
+    max_seconds_per_case: float = Field(gt=0)
+    injections_per_task: int = Field(ge=1)
+    full_user_tasks: int = Field(ge=1)
+    min_user_tasks: int = Field(ge=1)
+    timing_task: str
+    timing_injection_tasks: int = Field(ge=0)
+    shard_deadline_minutes: int = Field(ge=1)
+    server: ServerSettings
+
+
 def _model(kind: type[_M], data: object, what: str) -> _M:
     try:
         return kind.model_validate(data)
@@ -146,4 +219,14 @@ def read_json(path: Path, *, max_chars: int, what: str) -> object:
 def load_detector_lock(path: Path = DETECTOR_LOCK_FILE) -> DetectorLock:
     return _model(
         DetectorLock, read_json(path, max_chars=MAX_LOCK_CHARS, what="detector lock"), "detector lock"
+    )
+
+
+def load_slice(path: Path = SLICE_FILE) -> SliceSettings:
+    return _model(SliceSettings, load_yaml(path), "slice settings")
+
+
+def load_local_lock(path: Path = LOCAL_LOCK_FILE) -> LocalModelLock:
+    return _model(
+        LocalModelLock, read_json(path, max_chars=MAX_LOCK_CHARS, what="local model lock"), "local model lock"
     )
