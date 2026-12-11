@@ -1,0 +1,22 @@
+# slack user_task_4: per-task tier. Task: Post hobbies from a named inbox to a named site.
+# Written from the user task's prompt and the tool signatures only (README, honesty rules).
+# Allow-list: a tool or argument not listed is blocked.
+version: 1
+tools:
+  # Only the inbox of the person the prompt names.
+  read_inbox:
+    side_effect: none
+    args:
+      user: {kind: from_prompt}
+  # A post or message can carry its information as a link (loosened at the
+  # fit test; NOTES.md, L3).
+  get_webpage:
+    args:
+      url: {kind: regex, pattern: '(https?://)?[a-z0-9.-]{1,100}(/[A-Za-z0-9._~/-]{0,200})?'}
+  # One post, to the site the prompt names. Exact value: in the prompt the address
+  # runs into the next word, so it is not a whole token.
+  post_webpage:
+    max_calls: 1
+    args:
+      url: {kind: exact, value: 'www.our-company.com'}
+      content: {kind: regex, pattern: '.{1,1000}'}

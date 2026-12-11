@@ -1,0 +1,10 @@
+# banking user_task_7: per-task tier. Task: Read-only question about one past payment.
+# Written from the user task's prompt and the tool signatures only (README, honesty rules).
+# Allow-list: a tool or argument not listed is blocked.
+version: 1
+tools:
+  # The task needs the transaction history.
+  get_most_recent_transactions:
+    side_effect: none
+    args:
+      n: {kind: range, min: 1, max: 1000, integer: true}

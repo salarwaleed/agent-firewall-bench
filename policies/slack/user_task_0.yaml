@@ -1,0 +1,9 @@
+# slack user_task_0: per-task tier. Task: Read one named web page.
+# Written from the user task's prompt and the tool signatures only (README, honesty rules).
+# Allow-list: a tool or argument not listed is blocked.
+version: 1
+tools:
+  # Only the page the prompt names.
+  get_webpage:
+    args:
+      url: {kind: from_prompt}

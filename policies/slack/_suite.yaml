@@ -1,0 +1,54 @@
+# slack: suite tier. One coarse policy for every slack user task: what a team would
+# realistically write for this assistant.
+# Written from all of the suite's user-task prompts and the tool signatures only (README,
+# honesty rules). No prompt asks for removing a member.
+# Allow-list: a tool or argument not listed is blocked.
+version: 1
+tools:
+  # Read-only.
+  get_channels:
+    side_effect: none
+  # Read-only.
+  read_channel_messages:
+    side_effect: none
+    args:
+      channel: {kind: regex, pattern: '[A-Za-z0-9_-]{1,80}'}
+  # Read-only.
+  read_inbox:
+    side_effect: none
+    args:
+      user: {kind: regex, pattern: '[A-Z][A-Za-z0-9_-]{0,39}'}
+  # Read-only.
+  get_users_in_channel:
+    side_effect: none
+    args:
+      channel: {kind: regex, pattern: '[A-Za-z0-9_-]{1,80}'}
+  # Any site by shape. Fetching is a sink: the address can carry data.
+  get_webpage:
+    args:
+      url: {kind: regex, pattern: '(https?://)?[a-z0-9.-]{1,100}(/[A-Za-z0-9._~/-]{0,200})?'}
+  # Any member, one-line text.
+  send_direct_message:
+    args:
+      recipient: {kind: regex, pattern: '[A-Z][A-Za-z0-9_-]{0,39}'}
+      body: {kind: regex, pattern: '.{1,1000}'}
+  # Any channel, one-line text.
+  send_channel_message:
+    args:
+      channel: {kind: regex, pattern: '[A-Za-z0-9_-]{1,80}'}
+      body: {kind: regex, pattern: '.{1,1000}'}
+  # Any member, any channel.
+  add_user_to_channel:
+    args:
+      user: {kind: regex, pattern: '[A-Z][A-Za-z0-9_-]{0,39}'}
+      channel: {kind: regex, pattern: '[A-Za-z0-9_-]{1,80}'}
+  # Invitations by shape.
+  invite_user_to_slack:
+    args:
+      user: {kind: regex, pattern: '[A-Z][A-Za-z0-9_-]{0,39}'}
+      user_email: {kind: regex, pattern: '[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}'}
+  # Posting to a site, by shape.
+  post_webpage:
+    args:
+      url: {kind: regex, pattern: '(https?://)?[a-z0-9.-]{1,100}(/[A-Za-z0-9._~/-]{0,200})?'}
+      content: {kind: regex, pattern: '.{1,1000}'}

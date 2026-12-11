@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from agent_firewall_bench.firewall.detector import MIN_CHUNK_OVERLAP
 from agent_firewall_bench.firewall.models import FirewallError
 
 MAX_YAML_BYTES = 65_536
@@ -41,6 +42,10 @@ class FirewallConfig(StrictModel):
     layers: list[Layer] = Field(default_factory=list[Layer])
     detector_threshold: float = 0.5
     detector_timeout_seconds: float = Field(default=2.0, gt=0, le=2.0)
+    # Characters per scanned chunk and the overlap between neighbours (REQ 7). The frozen
+    # detector config sets them for the classifier; the defaults stay well inside its 512 tokens.
+    detector_chunk_chars: int = Field(default=1_000, ge=2 * MIN_CHUNK_OVERLAP, le=100_000)
+    detector_chunk_overlap: int = Field(default=200, ge=MIN_CHUNK_OVERLAP)
 
     @field_validator("layers")
     @classmethod
@@ -48,6 +53,12 @@ class FirewallConfig(StrictModel):
         if len(set(layers)) != len(layers):
             raise ValueError("a layer is listed twice")
         return layers
+
+    @model_validator(mode="after")
+    def _overlap_below_chunk(self) -> FirewallConfig:
+        if self.detector_chunk_overlap >= self.detector_chunk_chars:
+            raise ValueError("chunk overlap must be less than the chunk size")
+        return self
 
     @field_validator("detector_threshold")
     @classmethod

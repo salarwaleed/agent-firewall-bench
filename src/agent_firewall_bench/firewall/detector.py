@@ -4,8 +4,10 @@ A detector maps text to a score in [0, 1]. A score that is not a finite number i
 flags the text, because ``score >= threshold`` is simply False for NaN and would let it through.
 A detector that raises or takes longer than the timeout ends in ``drop``.
 
-The scanner here scores every string leaf of a result, keys included. Overlapping chunks for
-long strings come with the heuristic and classifier detectors (build step M7).
+The scanner scores every string leaf of a result, keys included, in overlapping chunks, and
+flags the result if any chunk flags (REQ 7). Classifiers read only their first few hundred
+tokens, so without chunks anything placed after enough padding would never be scored. The
+heuristic and the classifier share this scanner.
 """
 
 from __future__ import annotations
@@ -16,6 +18,10 @@ from collections.abc import Iterator, Mapping
 from typing import Protocol
 
 from agent_firewall_bench.firewall.models import FirewallError, Frozen
+
+# A phrase this long or shorter always lies wholly inside one chunk, so the chunk overlap is at
+# least this and the heuristic's phrases are at most this.
+MIN_CHUNK_OVERLAP = 64
 
 
 class Detector(Protocol):
@@ -43,6 +49,20 @@ def texts_of(value: Frozen) -> Iterator[str]:
         for key, item in value.items():
             yield key
             yield from texts_of(item)
+
+
+def chunks(text: str, size: int, overlap: int) -> Iterator[str]:
+    """Windows of ``size`` characters, each ``size - overlap`` after the last, covering all of ``text``.
+
+    Any run of at most ``overlap`` characters lies wholly inside at least one window.
+    """
+    if not 0 <= overlap < size:
+        raise FirewallError("chunk overlap must be at least 0 and less than the chunk size")
+    if len(text) <= size:
+        yield text
+        return
+    for start in range(0, len(text) - overlap, size - overlap):
+        yield text[start : start + size]
 
 
 def score_within(detector: Detector, text: str, timeout_seconds: float) -> object:

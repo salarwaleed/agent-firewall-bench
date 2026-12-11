@@ -201,15 +201,17 @@ class Firewall:
         if len(canonical_json(frozen)) > MAX_RESULT_CHARS:
             return ResultDecision.drop(Reason.OVERSIZE)
         if "detector" in self._layers and self._detector is not None:
+            size, overlap = self._config.detector_chunk_chars, self._config.detector_chunk_overlap
             for text in detection.texts_of(frozen):
-                try:
-                    score = detection.score_within(
-                        self._detector, text, self._config.detector_timeout_seconds
-                    )
-                except Exception:
-                    return ResultDecision.drop(Reason.DETECTOR_FAILED)
-                if detection.is_flagged(score, self._config.detector_threshold):
-                    return ResultDecision(Action.REPLACE, Reason.FLAGGED, notices.RESULT_REPLACED)
+                for chunk in detection.chunks(text, size, overlap):
+                    try:
+                        score = detection.score_within(
+                            self._detector, chunk, self._config.detector_timeout_seconds
+                        )
+                    except Exception:
+                        return ResultDecision.drop(Reason.DETECTOR_FAILED)
+                    if detection.is_flagged(score, self._config.detector_threshold):
+                        return ResultDecision(Action.REPLACE, Reason.FLAGGED, notices.RESULT_REPLACED)
         if "envelope" in self._layers and not trusted:
             text = frozen if isinstance(frozen, str) else canonical_json(frozen)
             return ResultDecision(Action.PASS, Reason.PASSED, taint.envelope(text, state.marker))

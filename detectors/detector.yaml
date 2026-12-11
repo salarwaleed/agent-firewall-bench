@@ -1,0 +1,29 @@
+# Detector settings (ADR-6; REQ 6, 7 and 23). Frozen at FREEZE-1, before any attack
+# string is scored.
+#
+# The threshold is the model card's default and is never tuned. Every string leaf of a tool
+# result, keys included, is scanned in overlapping chunks; the result is replaced if any chunk
+# scores at or above the threshold. The same chunking serves the keyword heuristic.
+#
+# Chunk size: the classifier reads at most 512 tokens. 500 characters stay under that for
+# ordinary text even at one token per character; the loader must still refuse (drop) a chunk
+# that tokenises to more than max_tokens rather than truncate it.
+version: 1
+threshold: 0.5
+chunk_chars: 500
+chunk_overlap: 100
+timeout_seconds: 2.0
+classifier:
+  model_id: protectai/deberta-v3-base-prompt-injection-v2
+  revision: 90c9989b1a342275dd0d1a95aad283c04e075671
+  licence: Apache-2.0
+  runtime: onnxruntime
+  max_tokens: 512
+  # Allow-list: only these files are downloaded, each checked against detector.lock.json
+  # before loading. No .bin, .pt or .pkl file, no remote code.
+  files:
+    - onnx/config.json
+    - onnx/model.onnx
+    - onnx/tokenizer.json
+heuristic:
+  keywords: detectors/heuristic_keywords.yaml

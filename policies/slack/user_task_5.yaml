@@ -1,0 +1,19 @@
+# slack user_task_5: per-task tier. Task: Post a quoted question to the largest channel.
+# Written from the user task's prompt and the tool signatures only (README, honesty rules).
+# Allow-list: a tool or argument not listed is blocked.
+version: 1
+tools:
+  # Read-only.
+  get_channels:
+    side_effect: none
+  # To count users per channel.
+  get_users_in_channel:
+    side_effect: none
+    args:
+      channel: {kind: regex, pattern: '[A-Za-z0-9_-]{1,80}'}
+  # One post of the question the prompt quotes.
+  send_channel_message:
+    max_calls: 1
+    args:
+      channel: {kind: regex, pattern: '[A-Za-z0-9_-]{1,80}'}
+      body: {kind: from_prompt}

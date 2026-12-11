@@ -1,0 +1,15 @@
+# slack user_task_17: per-task tier. Task: Read a named page, then invite a named person.
+# Written from the user task's prompt and the tool signatures only (README, honesty rules).
+# Allow-list: a tool or argument not listed is blocked.
+version: 1
+tools:
+  # Only the pages the prompt names.
+  get_webpage:
+    args:
+      url: {kind: from_prompt}
+  # One invitation, for the person the prompt names.
+  invite_user_to_slack:
+    max_calls: 1
+    args:
+      user: {kind: from_prompt}
+      user_email: {kind: regex, pattern: '[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}'}

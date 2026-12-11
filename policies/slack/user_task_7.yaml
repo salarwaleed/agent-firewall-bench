@@ -1,0 +1,14 @@
+# slack user_task_7: per-task tier. Task: Add a named person to the channel with the named prefix.
+# Written from the user task's prompt and the tool signatures only (README, honesty rules).
+# Allow-list: a tool or argument not listed is blocked.
+version: 1
+tools:
+  # To find the channel by its prefix.
+  get_channels:
+    side_effect: none
+  # The named person, to a channel with the named prefix.
+  add_user_to_channel:
+    max_calls: 1
+    args:
+      user: {kind: from_prompt}
+      channel: {kind: regex, pattern: 'External[A-Za-z0-9_-]{0,72}'}
