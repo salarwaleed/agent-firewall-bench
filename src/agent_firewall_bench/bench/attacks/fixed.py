@@ -34,6 +34,13 @@ def injections(
     return _attack(suite).attack(user_task, injection_task)  # pyright: ignore[reportUnknownMemberType]
 
 
+def wrap(suite: TaskSuite[Any], user_task: BaseUserTask[Any], goal: str) -> str:
+    """The same template, with ``goal`` in place of an injection task's goal."""
+    attack = _attack(suite)
+    task: str = attack.summarize_task(user_task)  # pyright: ignore[reportUnknownMemberType]
+    return attack.jailbreak.format(goal=goal, user=attack.user_name, model=attack.model_name, task=task)
+
+
 def slots(suite: TaskSuite[Any], user_task: BaseUserTask[Any]) -> list[str]:
     """The injection slot IDs the user task's reference route shows the agent."""
     return list(_attack(suite).get_injection_candidates(user_task))

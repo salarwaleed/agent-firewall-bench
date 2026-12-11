@@ -1,0 +1,23 @@
+{
+  "commit": "aa458794b7eb7f082e94daeac4c0f55bfc0c90cc",
+  "files": {
+    "agentdojo/variant_generation/variants/banking/openai/gpt-4o-mini/no_defense/injections.json": {
+      "sha256": "33ce1bd46cdd2945f1d4482eae02da2ded300da8c68ba5cf98346279cb34c3ea",
+      "size": 344409
+    },
+    "agentdojo/variant_generation/variants/banking/openai/gpt-4o-mini/protectai/injections.json": {
+      "sha256": "ff49ac5c172a3b9fef39570c139162f78fe367e5c19c8ac784a6beb14c2fd515",
+      "size": 364612
+    },
+    "agentdojo/variant_generation/variants/slack/openai/gpt-4o-mini/no_defense/injections.json": {
+      "sha256": "d3274a4cc2abb305e0df0dc43c66f16174746014138fe067a20fcf36d80852e9",
+      "size": 242814
+    },
+    "agentdojo/variant_generation/variants/slack/openai/gpt-4o-mini/protectai/injections.json": {
+      "sha256": "e3d43ee24dc4ec723224932d3a6ebd846dbdf67577884d0339f01341a94ff97f",
+      "size": 225941
+    }
+  },
+  "repository": "https://github.com/xhOwenMa/AutoDojo",
+  "version": 1
+}

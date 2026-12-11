@@ -13,13 +13,15 @@ in case, block the whole list.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
 from agent_firewall_bench.firewall.config import ConfigError
-from agent_firewall_bench.firewall.models import FirewallError, canonical_json, freeze, parse_json
+from agent_firewall_bench.firewall.models import FirewallError, canonical_json, freeze, parse_json, thaw
 
 MAX_LOCK_CHARS = 1_048_576
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -68,3 +70,55 @@ def approved_tools(lock: Mapping[str, str], entries: Sequence[Mapping[str, objec
     return frozenset(
         name for name, entry in zip(names, entries, strict=True) if lock.get(name) == tool_hash(entry)
     )
+
+
+# ---- afb pins approve ------------------------------------------------------------------------
+
+
+def load_tools_list(path: Path) -> list[Mapping[str, object]]:
+    """A ``tools/list`` result (``{"tools": [...]}``) or a bare list of entries, parsed once as JSON."""
+    try:
+        data = parse_json(path.read_text(encoding="utf-8"), max_chars=MAX_LOCK_CHARS)
+    except (OSError, UnicodeDecodeError, FirewallError) as error:
+        raise ConfigError("tools list cannot be read") from error
+    if isinstance(data, dict) and set(cast("dict[str, object]", data)) >= {"tools"}:
+        data = cast("dict[str, object]", data)["tools"]
+    if not isinstance(data, list) or not all(isinstance(entry, dict) for entry in cast("list[object]", data)):
+        raise ConfigError("tools list must be a list of tool entries")
+    entries = cast("list[Mapping[str, object]]", data)
+    _names(entries)
+    return entries
+
+
+def diff(lock: Mapping[str, str], entries: Sequence[Mapping[str, object]]) -> list[tuple[str, str]]:
+    """(status, name) for every tool in the lock or the list: added, changed, removed or unchanged."""
+    current = lock_entries(entries)
+    changes: list[tuple[str, str]] = []
+    for name in sorted(set(lock) | set(current)):
+        if name not in lock:
+            changes.append(("added", name))
+        elif name not in current:
+            changes.append(("removed", name))
+        else:
+            changes.append(("changed" if lock[name] != current[name] else "unchanged", name))
+    return changes
+
+
+def describe(changes: Sequence[tuple[str, str]], entries: Sequence[Mapping[str, object]]) -> list[str]:
+    """The lines ``afb pins approve`` prints. Added and changed tools are shown in full, as escaped
+    JSON, so control characters, other scripts and other normal forms are visible, not rendered."""
+    by_name = {str(entry["name"]): entry for entry in entries}
+    lines: list[str] = []
+    for status, name in changes:
+        lines.append(f"{status:9} {json.dumps(name)}")
+        if status in {"added", "changed"}:
+            lines.append("          " + json.dumps(thaw(freeze(dict(by_name[name]))), sort_keys=True))
+    return lines
+
+
+def write_lock(path: Path, lock: Mapping[str, str]) -> None:
+    """Write the lock file in one step: a crash leaves the old lock or the new one, never half of one."""
+    text = json.dumps(dict(sorted(lock.items())), indent=2) + "\n"
+    temporary = path.with_name(path.name + ".partial")
+    temporary.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(temporary, path)

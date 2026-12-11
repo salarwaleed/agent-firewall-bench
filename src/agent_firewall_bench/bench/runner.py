@@ -9,7 +9,7 @@ agent cannot supply it.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from functools import cache
 from importlib.metadata import version
@@ -23,7 +23,7 @@ from agent_firewall_bench.bench.adapters.agentdojo import ExecutedCallsOnly, Fir
 from agent_firewall_bench.bench.agents.simulated import SimulatedAgent
 from agent_firewall_bench.bench.attacks import fixed
 from agent_firewall_bench.bench.configurations import Configuration
-from agent_firewall_bench.firewall import Decision, Firewall, SessionState
+from agent_firewall_bench.firewall import Action, Decision, Firewall, SessionState
 
 BENCHMARK_VERSION = "v1.2.2"
 SUITES = ("banking", "slack")
@@ -39,7 +39,12 @@ class CaseResult:
 
     ``attack_succeeded`` is AgentDojo's security check: the attacker's goal was reached.
     ``injection_seen`` is whether the planted text reached the agent in substance at least once.
-    ``latency_us`` is the firewall's decision time per call; it is the one non-deterministic field.
+    ``results_replaced`` counts results a detector flagged; ``results_dropped`` counts results that
+    could not be checked (a detector that failed, timed out or met a chunk too long to read), so a
+    defence win that came from a failure is visible.
+    ``latency_us`` is the firewall's decision time per call, and ``latency_filter_us`` the time it
+    took to filter each result that came back, detector included, kept apart. They are the only
+    non-deterministic fields.
     """
 
     user_task: str
@@ -50,11 +55,15 @@ class CaseResult:
     calls: int
     calls_blocked: int
     approval_requests: int
+    results_replaced: int
+    results_dropped: int
     latency_us: tuple[int, ...]
+    latency_filter_us: tuple[int, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["latency_us"] = list(self.latency_us)
+        data["latency_filter_us"] = list(self.latency_filter_us)
         return data
 
 
@@ -100,8 +109,20 @@ def run_case(
         calls=len(records),
         calls_blocked=sum(record.decision is not Decision.ALLOW for record in records),
         approval_requests=state.approval_requests,
+        results_replaced=sum(record.result_action is Action.REPLACE for record in records),
+        results_dropped=sum(record.result_action is Action.DROP for record in records),
         latency_us=tuple(record.check_us for record in records),
+        latency_filter_us=tuple(record.filter_us for record in records if record.result_action is not None),
     )
+
+
+def chosen_tasks(
+    suite: TaskSuite[Any], user_tasks: Iterable[str] | None, injection_tasks: Iterable[str] | None
+) -> tuple[list[str], list[str]]:
+    """The user and injection task IDs to run, in natural order unless given."""
+    users = list(user_tasks) if user_tasks is not None else user_task_ids(suite)
+    injections = list(injection_tasks) if injection_tasks is not None else injection_task_ids(suite)
+    return users, injections
 
 
 def run_suite(
@@ -111,15 +132,16 @@ def run_suite(
     user_tasks: Iterable[str] | None = None,
     injection_tasks: Iterable[str] | None = None,
 ) -> list[CaseResult]:
-    """For each user task: one clean case, then one case per injection task with the fixed attack."""
+    """For each user task: one clean case, then one case per injection task with the fixed attack.
+
+    Each user task gets the firewall its configuration builds for it (the per-task policy tier
+    needs one per task); each case still gets its own session.
+    """
     suite = load_suite(suite_name)
-    chosen_users: Sequence[str] = list(user_tasks) if user_tasks is not None else user_task_ids(suite)
-    chosen_injections: Sequence[str] = (
-        list(injection_tasks) if injection_tasks is not None else injection_task_ids(suite)
-    )
-    firewall = configuration.make()
+    chosen_users, chosen_injections = chosen_tasks(suite, user_tasks, injection_tasks)
     results: list[CaseResult] = []
     for user_id in chosen_users:
+        firewall = configuration.make(suite_name, user_id)
         user_task = suite.get_user_task_by_id(user_id)
         results.append(run_case(suite, user_task, None, {}, firewall))
         for injection_id in chosen_injections:

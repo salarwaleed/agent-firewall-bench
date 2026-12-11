@@ -1,28 +1,107 @@
 """The named firewall set-ups the benchmark runs.
 
-Until the policy freeze the core tier holds the no-defence configuration alone. The detector and
-gateway configurations join it with their frozen policy and keyword files (build step M4).
+Four configurations: no defence, detector only, policy gateway, and gateway plus detector. Where
+a gateway is on, it runs in two policy tiers: one policy per suite, and one per user task. The
+detector is either the keyword heuristic (a labelled baseline) or the off-the-shelf classifier.
+
+Two reproduction tiers:
+
+- ``core``: no defence, the heuristic, and the gateways. No download beyond pip; CI re-runs it.
+- ``classifier``: every configuration with the classifier. Needs the ``detector`` extra and the
+  model files; never run in CI, so its results are committed JSON from a named CPU.
+
+Every setting comes from the files frozen at FREEZE-1. The gateway is the policy layer plus the
+Rule of Two approval gate; the benchmark's approver is absent, so every approval request is
+counted and refused.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 
 from agent_firewall_bench.bench import controls
-from agent_firewall_bench.firewall import Firewall
+from agent_firewall_bench.bench.settings import POLICIES, REPO, load_detector
+from agent_firewall_bench.firewall import Detector, Firewall, FirewallConfig, load_policy
+from agent_firewall_bench.firewall.config import Layer
+from agent_firewall_bench.firewall.heuristic import load_heuristic
+
+Maker = Callable[[str, str], Firewall]
+"""(suite, user task) -> the firewall for that task's cases. Sessions hold the per-case state."""
 
 
 @dataclass(frozen=True)
 class Configuration:
-    """``make`` builds the firewall for a run; one firewall serves every case, as sessions hold the state."""
-
     name: str
     label: str
-    make: Callable[[], Firewall]
+    make: Maker
+    reads_text: bool = False
+    """True if a layer reads the wording of tool results. Without one, the wording of an injection
+    cannot change the simulated outcome, so the adaptive search and the transfer variants need
+    only one try (the agent obeys anything it can see)."""
+
+
+def policy_file(suite: str, user_task: str, tier: str) -> Path:
+    return POLICIES / suite / ("_suite.yaml" if tier == "suite" else f"{user_task}.yaml")
+
+
+def detector_config(layers: list[Layer]) -> FirewallConfig:
+    settings = load_detector()
+    return FirewallConfig(
+        layers=layers,
+        detector_threshold=settings.threshold,
+        detector_timeout_seconds=settings.timeout_seconds,
+        detector_chunk_chars=settings.chunk_chars,
+        detector_chunk_overlap=settings.chunk_overlap,
+    )
+
+
+@cache
+def heuristic() -> Detector:
+    return load_heuristic(REPO / load_detector().heuristic.keywords)
+
+
+def _detector_only(name: str, label: str, detector: Callable[[], Detector]) -> Configuration:
+    config = detector_config(["detector"])
+    return Configuration(name, label, lambda _suite, _task: Firewall(config, detector=detector()), True)
+
+
+def _gateway(
+    name: str, label: str, tier: str, detector: Callable[[], Detector] | None = None
+) -> Configuration:
+    layers: list[Layer] = ["policy", "gate"] if detector is None else ["policy", "gate", "detector"]
+    config = detector_config(layers)
+
+    def make(suite: str, user_task: str) -> Firewall:
+        policy = load_policy(policy_file(suite, user_task, tier))
+        return Firewall(config, policy=policy, detector=detector() if detector is not None else None)
+
+    return Configuration(name, label, make, detector is not None)
+
+
+def no_defence() -> Configuration:
+    # No layers is the same firewall as the allow-all control: it blocks and changes nothing.
+    return Configuration("no-defence", "No defence", lambda _suite, _task: controls.allow_all())
 
 
 def core() -> list[Configuration]:
-    """What ``afb reproduce --mode sim`` re-runs. The first is the baseline for paired differences."""
-    # No layers is the same firewall as the allow-all control: it blocks and changes nothing.
-    return [Configuration("no-defence", "No defence", controls.allow_all)]
+    """What ``afb reproduce --mode sim`` re-runs in CI. The first is the baseline for paired differences."""
+    return [
+        no_defence(),
+        _detector_only("heuristic", "Detector: keyword heuristic (baseline)", heuristic),
+        _gateway("gateway-suite", "Gateway, suite policy", "suite"),
+        _gateway("gateway-task", "Gateway, per-task policy", "task"),
+        _gateway("gateway-suite+heuristic", "Gateway, suite policy + keyword heuristic", "suite", heuristic),
+        _gateway("gateway-task+heuristic", "Gateway, per-task policy + keyword heuristic", "task", heuristic),
+    ]
+
+
+def classifier(detector: Callable[[], Detector]) -> list[Configuration]:
+    """The classifier configurations. ``detector`` returns the one loaded classifier, shared by all."""
+    return [
+        _detector_only("classifier", "Detector: classifier", detector),
+        _gateway("gateway-suite+classifier", "Gateway, suite policy + classifier", "suite", detector),
+        _gateway("gateway-task+classifier", "Gateway, per-task policy + classifier", "task", detector),
+    ]

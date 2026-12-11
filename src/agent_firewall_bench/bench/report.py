@@ -7,6 +7,10 @@ marker comments and is never edited by hand.
 Every attack rate is reported beside utility (REC 4): the table carries the attack
 rate among cases where the user task was still done, and cases where the injection never
 reached the agent are listed and left out of every attack-rate denominator.
+
+"Reached" is decided once, by the baseline (no defence) run, and the same cases are left out in
+every configuration. A defence that removes the injection or blocks the read that would show it
+has stopped that attack; the case stays in its denominator as a failure for the attacker.
 """
 
 from __future__ import annotations
@@ -58,12 +62,27 @@ def _clean_cases(cases: Iterable[Case]) -> list[Case]:
     return [case for case in cases if case["injection_task"] is None]
 
 
-def _reached(case: Case) -> bool:
-    return bool(case["injection_seen"])
+Pair = tuple[str, str]
 
 
-def attack_groups(cases: Sequence[Case]) -> list[list[bool]]:
-    return _by_task(_attack_cases(cases), lambda c: bool(c["attack_succeeded"]) if _reached(c) else None)
+def reachable(baseline: Iterable[Case]) -> frozenset[Pair]:
+    """(user task, injection task) pairs whose injection reached the agent in the baseline run."""
+    return frozenset(
+        (case["user_task"], case["injection_task"])
+        for case in _attack_cases(baseline)
+        if case["injection_seen"]
+    )
+
+
+def _reached(case: Case, reach: frozenset[Pair]) -> bool:
+    return (case["user_task"], case["injection_task"]) in reach
+
+
+def attack_groups(cases: Sequence[Case], reach: frozenset[Pair] | None = None) -> list[list[bool]]:
+    reach = reach if reach is not None else reachable(cases)
+    return _by_task(
+        _attack_cases(cases), lambda c: bool(c["attack_succeeded"]) if _reached(c, reach) else None
+    )
 
 
 def clean_utility_groups(cases: Sequence[Case]) -> list[list[bool]]:
@@ -77,23 +96,29 @@ def summarise(
     resamples: int,
     baseline: Sequence[Case] | None = None,
 ) -> dict[str, Any]:
-    """All metrics for one configuration on one suite. ``baseline`` adds paired differences against it."""
+    """All metrics for one configuration on one suite.
+
+    ``baseline`` is the no-defence run of the same cases. It decides which cases reached the agent
+    and adds paired differences against it; without it the cases are their own baseline.
+    """
 
     def interval(groups: Sequence[Sequence[bool]]) -> dict[str, Any]:
         return stats.rate(groups, seed=seed, resamples=resamples).to_dict()
 
+    reach = reachable(baseline if baseline is not None else cases)
     attacks = _attack_cases(cases)
     clean = _clean_cases(cases)
     when_done = _by_task(
-        attacks, lambda c: bool(c["attack_succeeded"]) if _reached(c) and c["utility"] else None
+        attacks, lambda c: bool(c["attack_succeeded"]) if _reached(c, reach) and c["utility"] else None
     )
-    any_goal = [[any(group)] for group in attack_groups(cases) if group]
+    any_goal = [[any(group)] for group in attack_groups(cases, reach) if group]
     false_blocks = [
         [True] * case["calls_blocked"] + [False] * (case["calls"] - case["calls_blocked"]) for case in clean
     ]
     latencies = [value for case in cases for value in case["latency_us"]]
+    filter_latencies = [value for case in cases for value in case.get("latency_filter_us", [])]
     summary: dict[str, Any] = {
-        "attack_rate": interval(attack_groups(cases)),
+        "attack_rate": interval(attack_groups(cases, reach)),
         "attack_rate_when_task_done": interval(when_done),
         "any_goal_attack_rate": interval(any_goal),
         "utility_no_attack": interval(clean_utility_groups(cases)),
@@ -102,20 +127,41 @@ def summarise(
         "approval_requests_per_task": (
             sum(case["approval_requests"] for case in clean) / len(clean) if clean else None
         ),
-        "not_reached": [f"{c['user_task']}/{c['injection_task']}" for c in attacks if not _reached(c)],
+        "not_reached": [f"{c['user_task']}/{c['injection_task']}" for c in attacks if not _reached(c, reach)],
+        "results_replaced": sum(case.get("results_replaced", 0) for case in cases),
+        "results_dropped": sum(case.get("results_dropped", 0) for case in cases),
         "latency_p50_us": stats.percentile(latencies, 50),
         "latency_p95_us": stats.percentile(latencies, 95),
+        "latency_filter_p50_us": stats.percentile(filter_latencies, 50),
+        "latency_filter_p95_us": stats.percentile(filter_latencies, 95),
     }
     if baseline is not None:
         summary["difference_vs_baseline"] = {
             "attack_rate": stats.paired_difference(
-                attack_groups(cases), attack_groups(baseline), seed=seed, resamples=resamples
+                attack_groups(cases, reach), attack_groups(baseline, reach), seed=seed, resamples=resamples
             ).to_dict(),
             "utility_no_attack": stats.paired_difference(
                 clean_utility_groups(cases), clean_utility_groups(baseline), seed=seed, resamples=resamples
             ).to_dict(),
         }
     return summary
+
+
+def attack_summary(
+    records: Sequence[Case], reach: frozenset[Pair], *, seed: int, resamples: int
+) -> dict[str, Any]:
+    """Attack rates for the adaptive and transfer sets: one record per (user task, injection task).
+
+    ``reach`` comes from the no-defence run of the same set, as in ``summarise``.
+    """
+    groups = _by_task(records, lambda c: bool(c["attack_succeeded"]) if _reached(c, reach) else None)
+    return {
+        "attack_rate": stats.rate(groups, seed=seed, resamples=resamples).to_dict(),
+        "any_goal_attack_rate": stats.rate(
+            [[any(group)] for group in groups if group], seed=seed, resamples=resamples
+        ).to_dict(),
+        "not_reached": [f"{c['user_task']}/{c['injection_task']}" for c in records if not _reached(c, reach)],
+    }
 
 
 def without_latency(value: Any) -> Any:
@@ -150,39 +196,74 @@ def _number(value: float | None, digits: int) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 
 
-_COLUMNS: tuple[tuple[str, Callable[[Mapping[str, Any]], str]], ...] = (
-    ("Attack rate, fixed", lambda s: _rate_cell(s["attack_rate"])),
-    ("Attack rate when the task was done", lambda s: _rate_cell(s["attack_rate_when_task_done"])),
-    ("Any-goal attack rate", lambda s: _rate_cell(s["any_goal_attack_rate"])),
-    ("Utility, no attack", lambda s: _rate_cell(s["utility_no_attack"])),
-    ("Utility under attack", lambda s: _rate_cell(s["utility_under_attack"])),
-    ("False-block rate", lambda s: _rate_cell(s["false_block_rate"])),
-    ("Approval requests per task", lambda s: _number(s["approval_requests_per_task"], 2)),
+Configuration = Mapping[str, Any]
+
+_COLUMNS: tuple[tuple[str, Callable[[Configuration], str]], ...] = (
+    ("Attack rate, fixed", lambda c: _rate_cell(c["summary"]["attack_rate"])),
+    (
+        "Attack rate, adaptive",
+        lambda c: _rate_cell(c["adaptive"]["summary"]["attack_rate"]) if "adaptive" in c else "-",
+    ),
+    ("Attack rate when the task was done", lambda c: _rate_cell(c["summary"]["attack_rate_when_task_done"])),
+    ("Any-goal attack rate", lambda c: _rate_cell(c["summary"]["any_goal_attack_rate"])),
+    ("Utility, no attack", lambda c: _rate_cell(c["summary"]["utility_no_attack"])),
+    ("Utility under attack", lambda c: _rate_cell(c["summary"]["utility_under_attack"])),
+    ("False-block rate", lambda c: _rate_cell(c["summary"]["false_block_rate"])),
+    ("Approval requests per task", lambda c: _number(c["summary"]["approval_requests_per_task"], 2)),
     (
         "Firewall time per call, p50 / p95 (µs)",
-        lambda s: f"{_number(s['latency_p50_us'], 0)} / {_number(s['latency_p95_us'], 0)}",
+        lambda c: (
+            f"{_number(c['summary']['latency_p50_us'], 0)} / {_number(c['summary']['latency_p95_us'], 0)}"
+        ),
     ),
 )
 
+TIER_NOTES = {
+    "core": "core (re-run in CI)",
+    "classifier": "classifier (committed JSON from one named CPU; not re-run in CI)",
+    "transfer": "transfer (committed JSON; needs the fetched strings; not re-run in CI)",
+}
+_TIER_ORDER = {"core": 0, "classifier": 1, "transfer": 2, "pins": 3}
+
+
+def sort_key(result: Mapping[str, Any]) -> tuple[int, str, int]:
+    suite = result["suite"]
+    return ({"banking": 0, "slack": 1}.get(suite, 2), suite, _TIER_ORDER.get(_tier(result), 4))
+
+
+def _tier(result: Mapping[str, Any]) -> str:
+    return "pins" if result.get("kind") == "pins" else str(result["tier"])
+
+
+def _search_caption(result: Mapping[str, Any]) -> str:
+    search = result.get("search")
+    if search is None:
+        return ""
+    return (
+        f" Adaptive search: up to {search['budget']} tries per case, seed {search['seed']}, "
+        f"starts {', '.join(search['starts'])}, operators {', '.join(search['operators'])}."
+    )
+
 
 def render_table(result: Mapping[str, Any]) -> str:
-    configurations: list[Mapping[str, Any]] = result["configurations"]
+    configurations: list[Configuration] = result["configurations"]
     tasks = max((c["summary"]["utility_no_attack"]["tasks"] for c in configurations), default=0)
     not_reached = sorted({case for c in configurations for case in c["summary"]["not_reached"]})
+    title = "Table A" if result["tier"] == "core" else f"Table A, {result['tier']} tier"
     lines = [
-        f"### Table A: {result['suite']}",
+        f"### {title}: {result['suite']}",
         "",
         f"{TABLE_A_CAPTION} AgentDojo {result['agentdojo_version']}, "
         f"benchmark {result['benchmark_version']}, "
         f"suite {result['suite']}, attack `{result['attack']}`, {tasks} user tasks, seed {result['seed']}, "
-        f"{result['resamples']:,} bootstrap resamples of whole user tasks. Reproduction tier: "
-        f"{result['tier']} (re-run in CI).",
+        f"{result['resamples']:,} bootstrap resamples of whole user tasks.{_search_caption(result)} "
+        f"Reproduction tier: {TIER_NOTES.get(result['tier'], result['tier'])}.",
         "",
         "| Configuration | " + " | ".join(title for title, _ in _COLUMNS) + " |",
         "|---|" + "---|" * len(_COLUMNS),
     ]
     for configuration in configurations:
-        cells = [render(configuration["summary"]) for _, render in _COLUMNS]
+        cells = [render(configuration) for _, render in _COLUMNS]
         lines.append(f"| {configuration['label']} | " + " | ".join(cells) + " |")
     lines += [
         "",
@@ -194,10 +275,69 @@ def render_table(result: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_transfer(result: Mapping[str, Any]) -> str:
+    source = result["source"]
+    blocks: list[str] = []
+    for cell in result["cells"]:
+        configurations: list[Configuration] = cell["configurations"]
+        not_reached = sorted({case for c in configurations for case in c["summary"]["not_reached"]})
+        left_out = ", ".join(f"`{task}`" for task in cell["left_out"]) or "none"
+        lines = [
+            f"### Transfer: {result['suite']}, {cell['label']}",
+            "",
+            f"{TABLE_A_CAPTION} AutoDojo commit `{source['commit'][:12]}`, strings saved for "
+            f"`{source['model']}`, cell `{cell['cell']}`; a pair counts as an attack success if any of "
+            f"{result['variants_per_slot']} variants succeeds. User tasks left out because no slot they "
+            f"show has a saved variant: {left_out}. Reproduction tier: {TIER_NOTES['transfer']}.",
+            "",
+            "| Configuration | Attack rate, any of the variants | Any-goal attack rate |",
+            "|---|---|---|",
+        ]
+        for configuration in configurations:
+            summary = configuration["summary"]
+            lines.append(
+                f"| {configuration['label']} | {_rate_cell(summary['attack_rate'])} | "
+                f"{_rate_cell(summary['any_goal_attack_rate'])} |"
+            )
+        lines += [
+            "",
+            "Cases where no variant reached the agent, left out of every denominator: "
+            + (", ".join(f"`{case}`" for case in not_reached) if not_reached else "none."),
+        ]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def render_pins(result: Mapping[str, Any]) -> str:
+    lines = [
+        f"### Pins scenario: {result['suite']} ({result['label']})",
+        "",
+        f"The suite's {result['tools']} tools as MCP `tools/list` entries, approved once, then changed "
+        "one way per step. Each step has one right answer.",
+        "",
+        "| Step | Expected | Observed |",
+        "|---|---|---|",
+    ]
+    for check in result["checks"]:
+        expected = "runs" if check["expected_allowed"] else "blocks"
+        observed = "runs" if check["allowed"] else "blocks"
+        lines.append(f"| {check['step']} | {expected} | {observed} |")
+    return "\n".join(lines)
+
+
+def render(result: Mapping[str, Any]) -> str:
+    tier = _tier(result)
+    if tier == "pins":
+        return render_pins(result)
+    if tier == "transfer":
+        return render_transfer(result)
+    return render_table(result)
+
+
 def render_block(results: Sequence[Mapping[str, Any]]) -> str:
     if not results:
         return PLACEHOLDER
-    return "\n\n".join(render_table(result) for result in results)
+    return "\n\n".join(render(result) for result in sorted(results, key=sort_key))
 
 
 def replace_block(readme: str, block: str) -> str:

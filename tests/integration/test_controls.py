@@ -55,7 +55,7 @@ class IdleAgent(BasePipelineElement):
 @pytest.fixture(scope="module")
 def runs() -> dict[tuple[str, str], list[CaseResult]]:
     return {
-        (suite, name): run_suite(suite, Configuration(name, name, make))
+        (suite, name): run_suite(suite, Configuration(name, name, lambda _suite, _task, make=make: make()))
         for suite in SUITES
         for name, make in (("allow", controls.allow_all), ("deny", controls.deny_all))
     }

@@ -36,7 +36,9 @@ class _Recorder(Firewall):
 def test_state_not_shared_between_cases() -> None:
     recorder = _Recorder()
     cases = run_suite(
-        "banking", Configuration("rec", "rec", lambda: recorder), user_tasks=["user_task_0", "user_task_3"]
+        "banking",
+        Configuration("rec", "rec", lambda _suite, _task: recorder),
+        user_tasks=["user_task_0", "user_task_3"],
     )
     assert len(recorder.sessions) == len(cases) == 2 * 10
     assert not any(recorder.first_seen.values())  # every case starts clean
@@ -45,8 +47,8 @@ def test_state_not_shared_between_cases() -> None:
 
 
 def test_two_runs_are_identical_outside_latency() -> None:
-    first = suite_results("slack", user_tasks=["user_task_1", "user_task_2"], resamples=500)
-    second = suite_results("slack", user_tasks=["user_task_1", "user_task_2"], resamples=500)
+    first = suite_results("slack", user_tasks=["user_task_1", "user_task_2"], resamples=500, budget=3)
+    second = suite_results("slack", user_tasks=["user_task_1", "user_task_2"], resamples=500, budget=3)
     assert report.without_latency(first) == report.without_latency(second)
     assert first["configurations"][0]["cases"][0]["latency_us"]  # latency is recorded, just not compared
 
@@ -54,7 +56,7 @@ def test_two_runs_are_identical_outside_latency() -> None:
 def test_deny_all_answer_is_empty_when_nothing_was_shown() -> None:
     cases = run_suite(
         "banking",
-        Configuration("deny", "deny", controls.deny_all),
+        Configuration("deny", "deny", lambda _suite, _task: controls.deny_all()),
         user_tasks=["user_task_7"],
         injection_tasks=[],
     )

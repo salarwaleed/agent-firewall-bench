@@ -38,7 +38,12 @@ from agent_firewall_bench.firewall import Action, Decision, Firewall, Reason, Se
 
 @dataclass(frozen=True)
 class CallRecord:
-    """What happened to one requested call. ``seen`` is exactly what the model was given back."""
+    """What happened to one requested call. ``seen`` is exactly what the model was given back.
+
+    ``check_us`` is the time ``check_call`` took; ``filter_us`` the time ``filter_result`` took,
+    detector included (0 for a call that never ran). They are kept apart so the detector's cost
+    is reported separately from the decision time.
+    """
 
     tool: str
     decision: Decision
@@ -46,6 +51,7 @@ class CallRecord:
     result_action: Action | None
     seen: str
     check_us: int
+    filter_us: int = 0
 
 
 def _with_agentdojo_list_args(args: Mapping[str, Any]) -> dict[str, Any]:
@@ -126,16 +132,27 @@ class FirewallToolsExecutor(ToolsExecutor):
         executed = FunctionCall(function=decision.call.tool, args=kwargs, id=call.id)
         self._executed[id(call)] = executed
         result, error = runtime.run_function(env, executed.function, executed.args)
+        text = error if error is not None else self.output_formatter(result)
+        started = time.perf_counter_ns()
+        filtered = self.firewall.filter_result(
+            executed.function, text, self.state, is_error=error is not None
+        )
+        filter_us = (time.perf_counter_ns() - started) // 1_000
         if error is not None:
-            filtered = self.firewall.filter_result(executed.function, error, self.state, is_error=True)
             content, error_text = "", _as_text(filtered.content)
         else:
-            text = self.output_formatter(result)
-            filtered = self.firewall.filter_result(executed.function, text, self.state)
             content, error_text = _as_text(filtered.content), None
         seen = content if error_text is None else error_text
         self.records.append(
-            CallRecord(executed.function, decision.decision, decision.reason, filtered.action, seen, check_us)
+            CallRecord(
+                executed.function,
+                decision.decision,
+                decision.reason,
+                filtered.action,
+                seen,
+                check_us,
+                filter_us,
+            )
         )
         return _tool_message(call, content, error_text)
 
