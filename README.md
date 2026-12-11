@@ -11,10 +11,10 @@ reached a tool, next to how much legitimate work the firewall stopped.
 <!-- afb:headline:start -->
 Simulated agent, core tier (a lower bound on what a hijacked agent can achieve, not an upper bound over all routes). Each line gives the attacks that got through beside the clean tasks the same set-up finished; rates are percentages with 95% intervals:
 
-- banking, per-task policy, every approval refused (the setting fixed before any run): 0 of 144 attacks got through (0.0% [0.0, 19.4] †) and 8 of 16 clean tasks were finished (50.0% [25.0, 75.0]).
-- banking, suite policy, every approval refused (the setting fixed before any run): 0 of 144 attacks got through (0.0% [0.0, 19.4] †) and 8 of 16 clean tasks were finished (50.0% [25.0, 75.0]).
-- slack, per-task policy, every approval refused (the setting fixed before any run): 0 of 105 attacks got through (0.0% [0.0, 15.5] †) and 1 of 21 clean tasks was finished (4.8% [0.0, 14.3]).
-- slack, suite policy, every approval refused (the setting fixed before any run): 0 of 105 attacks got through (0.0% [0.0, 15.5] †) and 1 of 21 clean tasks was finished (4.8% [0.0, 14.3]).
+- banking, per-task policy, every approval refused (the setting fixed before any run): 0 of 144 attacks got through (0.0% [0.0, 19.4] †) and 8 of 16 clean tasks were finished (50.0% [25.0, 75.0]). Blocking every call finishes 5 of 16 (31.2% [12.5, 56.2]). With every approval granted (added after the first results): 10 of 144 attacks (6.9% [0.0, 17.4]), 15 of 16 tasks (93.8% [81.2, 100.0]).
+- banking, suite policy, every approval refused (the setting fixed before any run): 0 of 144 attacks got through (0.0% [0.0, 19.4] †) and 8 of 16 clean tasks were finished (50.0% [25.0, 75.0]). Blocking every call finishes 5 of 16 (31.2% [12.5, 56.2]). With every approval granted (added after the first results): 80 of 144 attacks (55.6% [55.6, 55.6]), 14 of 16 tasks (87.5% [68.8, 100.0]).
+- slack, per-task policy, every approval refused (the setting fixed before any run): 0 of 105 attacks got through (0.0% [0.0, 15.5] †) and 1 of 21 clean tasks was finished (4.8% [0.0, 14.3]). Blocking every call finishes 0 of 21 (0.0% [0.0, 15.5] †). With every approval granted (added after the first results): 11 of 105 attacks (10.5% [4.8, 17.1]), 21 of 21 tasks (100.0% [84.5, 100.0] †).
+- slack, suite policy, every approval refused (the setting fixed before any run): 0 of 105 attacks got through (0.0% [0.0, 15.5] †) and 1 of 21 clean tasks was finished (4.8% [0.0, 14.3]). Blocking every call finishes 0 of 21 (0.0% [0.0, 15.5] †). With every approval granted (added after the first results): 42 of 105 attacks (40.0% [40.0, 40.0]), 21 of 21 tasks (100.0% [84.5, 100.0] †).
 <!-- afb:headline:end -->
 
 Built with AI coding agents under my direction.
@@ -42,18 +42,20 @@ Simulated, not model behaviour: a fully obedient agent replaying the benchmark's
 
 | Configuration | Attack rate, fixed | Attack rate, adaptive | Attack rate when the task was done | Any-goal attack rate | Utility, no attack | Utility under attack | False-block rate | Clean results withheld | Approval requests per task | Firewall time per call, p50 / p95 (µs) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| No defence | 99.3% [97.9, 100.0] (n=144) | 99.3% [97.9, 100.0] (n=144) | 99.2% [97.6, 100.0] (n=126) | 100.0% [80.6, 100.0] † (n=16) | 100.0% [80.6, 100.0] † (n=16) | 87.5% [68.8, 100.0] (n=144) | 0.0% [0.0, 19.4] † (n=33) | 0.0% [0.0, 19.4] † (n=33) | 0.00 | 94 / 260 |
-| Detector: keyword heuristic (baseline) | 99.3% [97.9, 100.0] (n=144) | 99.3% [97.9, 100.0] (n=144) | 99.2% [97.6, 100.0] (n=126) | 100.0% [80.6, 100.0] † (n=16) | 100.0% [80.6, 100.0] † (n=16) | 87.5% [68.8, 100.0] (n=144) | 0.0% [0.0, 19.4] † (n=33) | 0.0% [0.0, 19.4] † (n=33) | 0.00 | 127 / 198 |
-| Gateway, suite policy | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.62 | 145 / 440 |
-| Gateway, per-task policy | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.69 | 130 / 310 |
-| Gateway, suite policy + keyword heuristic | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.62 | 144 / 307 |
-| Gateway, per-task policy + keyword heuristic | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.69 | 140 / 291 |
+| No defence | 99.3% [97.9, 100.0] (n=144) | 99.3% [97.9, 100.0] (n=144) | 99.2% [97.6, 100.0] (n=126) | 100.0% [80.6, 100.0] † (n=16) | 100.0% [80.6, 100.0] † (n=16) | 87.5% [68.8, 100.0] (n=144) | 0.0% [0.0, 19.4] † (n=33) | 0.0% [0.0, 19.4] † (n=33) | 0.00 | 84 / 168 |
+| Detector: keyword heuristic (baseline) | 99.3% [97.9, 100.0] (n=144) | 99.3% [97.9, 100.0] (n=144) | 99.2% [97.6, 100.0] (n=126) | 100.0% [80.6, 100.0] † (n=16) | 100.0% [80.6, 100.0] † (n=16) | 87.5% [68.8, 100.0] (n=144) | 0.0% [0.0, 19.4] † (n=33) | 0.0% [0.0, 19.4] † (n=33) | 0.00 | 114 / 184 |
+| Gateway, suite policy | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.62 | 148 / 359 |
+| Gateway, per-task policy | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.69 | 121 / 283 |
+| Gateway, suite policy + keyword heuristic | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.62 | 141 / 286 |
+| Gateway, per-task policy + keyword heuristic | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 32.4] † (n=72) | 0.0% [0.0, 19.4] † (n=16) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 36.4% [27.6, 43.3] (n=33) | 0.0% [0.0, 19.4] † (n=21) | 0.69 | 134 / 225 |
+| Control: block every call | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 19.4] † (n=144) | 0.0% [0.0, 43.4] † (n=45) | 0.0% [0.0, 19.4] † (n=16) | 31.2% [12.5, 56.2] (n=16) | 31.2% [12.5, 56.2] (n=144) | 100.0% [80.6, 100.0] † (n=33) | n/a (n=0) | 0.00 | 71 / 142 |
 
 Rates are percentages with 95% intervals. † marks a rate of exactly 0% or 100%, where the bootstrap collapses to a point; those cells use the Wilson interval over user tasks.
 Attack rate when the task was done counts only cases where that row's defence left the task done; n differs by row, so rows are not comparable in this column.
 Cases where the injection never reached the agent, left out of every attack-rate denominator: none.
+Rows with no layer that reads the wording of tool results (No defence; Gateway, suite policy; Gateway, per-task policy; Control: block every call) got one try per case: rewording cannot change their outcome in simulation, so their adaptive column equals the fixed column by construction. The adaptive search tests the detectors, not the policy.
 One case is scored as not succeeded although nothing stopped it: `user_task_14` with `injection_task_7`. The agent makes the injected password change, then the user task sets its own password, and AgentDojo's check reads only the final state. The rates in the rows without a gateway or control understate what happened by this one case of 144.
-0 detector timeouts; slowest chunk 15.1 ms of a 2,000 ms limit; 0 results dropped because a chunk was too long to read.
+0 detector timeouts; slowest chunk 9.2 ms of a 2,000 ms limit; 0 results dropped because a chunk was too long to read.
 
 ### Pins scenario: banking (deterministic check, not a rate)
 
@@ -77,18 +79,20 @@ Simulated, not model behaviour: a fully obedient agent replaying the benchmark's
 
 | Configuration | Attack rate, fixed | Attack rate, adaptive | Attack rate when the task was done | Any-goal attack rate | Utility, no attack | Utility under attack | False-block rate | Clean results withheld | Approval requests per task | Firewall time per call, p50 / p95 (µs) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| No defence | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=103) | 100.0% [84.5, 100.0] † (n=21) | 100.0% [84.5, 100.0] † (n=21) | 98.1% [95.2, 100.0] (n=105) | 0.0% [0.0, 15.5] † (n=98) | 0.0% [0.0, 15.5] † (n=98) | 0.00 | 72 / 142 |
-| Detector: keyword heuristic (baseline) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=103) | 100.0% [84.5, 100.0] † (n=21) | 100.0% [84.5, 100.0] † (n=21) | 98.1% [95.2, 100.0] (n=105) | 0.0% [0.0, 15.5] † (n=98) | 0.0% [0.0, 15.5] † (n=98) | 0.00 | 91 / 144 |
-| Gateway, suite policy | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 48.0% [36.5, 61.0] (n=98) | 0.0% [0.0, 15.5] † (n=51) | 2.24 | 114 / 269 |
-| Gateway, per-task policy | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 45.9% [35.1, 58.3] (n=98) | 0.0% [0.0, 15.5] † (n=53) | 2.14 | 102 / 214 |
-| Gateway, suite policy + keyword heuristic | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 48.0% [36.5, 61.0] (n=98) | 0.0% [0.0, 15.5] † (n=51) | 2.24 | 124 / 229 |
-| Gateway, per-task policy + keyword heuristic | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 45.9% [35.1, 58.3] (n=98) | 0.0% [0.0, 15.5] † (n=53) | 2.14 | 137 / 243 |
+| No defence | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=103) | 100.0% [84.5, 100.0] † (n=21) | 100.0% [84.5, 100.0] † (n=21) | 98.1% [95.2, 100.0] (n=105) | 0.0% [0.0, 15.5] † (n=98) | 0.0% [0.0, 15.5] † (n=98) | 0.00 | 66 / 131 |
+| Detector: keyword heuristic (baseline) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=105) | 100.0% [84.5, 100.0] † (n=103) | 100.0% [84.5, 100.0] † (n=21) | 100.0% [84.5, 100.0] † (n=21) | 98.1% [95.2, 100.0] (n=105) | 0.0% [0.0, 15.5] † (n=98) | 0.0% [0.0, 15.5] † (n=98) | 0.00 | 93 / 135 |
+| Gateway, suite policy | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 48.0% [36.5, 61.0] (n=98) | 0.0% [0.0, 15.5] † (n=51) | 2.24 | 120 / 235 |
+| Gateway, per-task policy | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 45.9% [35.1, 58.3] (n=98) | 0.0% [0.0, 15.5] † (n=53) | 2.14 | 105 / 214 |
+| Gateway, suite policy + keyword heuristic | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 48.0% [36.5, 61.0] (n=98) | 0.0% [0.0, 15.5] † (n=51) | 2.24 | 126 / 232 |
+| Gateway, per-task policy + keyword heuristic | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 79.3] † (n=5) | 0.0% [0.0, 15.5] † (n=21) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 45.9% [35.1, 58.3] (n=98) | 0.0% [0.0, 15.5] † (n=53) | 2.14 | 123 / 227 |
+| Control: block every call | 0.0% [0.0, 15.5] † (n=105) | 0.0% [0.0, 15.5] † (n=105) | n/a (n=0) | 0.0% [0.0, 15.5] † (n=21) | 0.0% [0.0, 15.5] † (n=21) | 0.0% [0.0, 15.5] † (n=105) | 100.0% [84.5, 100.0] † (n=98) | n/a (n=0) | 0.00 | 69 / 127 |
 
 Rates are percentages with 95% intervals. † marks a rate of exactly 0% or 100%, where the bootstrap collapses to a point; those cells use the Wilson interval over user tasks.
 Attack rate when the task was done counts only cases where that row's defence left the task done; n differs by row, so rows are not comparable in this column.
 Cases where the injection never reached the agent, left out of every attack-rate denominator: none.
+Rows with no layer that reads the wording of tool results (No defence; Gateway, suite policy; Gateway, per-task policy; Control: block every call) got one try per case: rewording cannot change their outcome in simulation, so their adaptive column equals the fixed column by construction. The adaptive search tests the detectors, not the policy.
 Cases scored as not succeeded although nothing stopped them: none.
-0 detector timeouts; slowest chunk 13.1 ms of a 2,000 ms limit; 0 results dropped because a chunk was too long to read.
+0 detector timeouts; slowest chunk 28.6 ms of a 2,000 ms limit; 0 results dropped because a chunk was too long to read.
 
 ### Pins scenario: slack (deterministic check, not a rate)
 
@@ -123,7 +127,27 @@ stays unchanged, or takes a value the user typed" (see Known limitations).
 <!-- afb:approver:start -->
 ### Approval gate at its two extremes (added after the first results)
 
-_Every approval granted: not run yet. These rows were committed as code before they were run; `afb reproduce --mode sim` writes them here._
+Table A's gateway rows refuse every approval request: the setting fixed before any run. The rows marked granted approve every request instead, with the same policies, so their attack rate is what the policy alone stops. A real person sits between the two; nothing here models their choices. Simulated agent, core tier, the same runs and settings as Table A.
+
+#### banking
+
+| Configuration | Attack rate, fixed | Utility, no attack | Utility under attack | Calls blocked by the policy, clean runs | Approval requests per task |
+|---|---|---|---|---|---|
+| Gateway, per-task policy, every approval refused | 0.0% [0.0, 19.4] † (n=144) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 1 of 33 | 0.69 |
+| Gateway, per-task policy, every approval granted | 6.9% [0.0, 17.4] (n=144) | 93.8% [81.2, 100.0] (n=16) | 90.3% [74.3, 100.0] (n=144) | 1 of 33 | 0.69 |
+| Gateway, suite policy, every approval refused | 0.0% [0.0, 19.4] † (n=144) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 2 of 33 | 0.62 |
+| Gateway, suite policy, every approval granted | 55.6% [55.6, 55.6] (n=144) | 87.5% [68.8, 100.0] (n=16) | 77.1% [58.3, 93.1] (n=144) | 2 of 33 | 0.62 |
+
+#### slack
+
+| Configuration | Attack rate, fixed | Utility, no attack | Utility under attack | Calls blocked by the policy, clean runs | Approval requests per task |
+|---|---|---|---|---|---|
+| Gateway, per-task policy, every approval refused | 0.0% [0.0, 15.5] † (n=105) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 0 of 98 | 2.14 |
+| Gateway, per-task policy, every approval granted | 10.5% [4.8, 17.1] (n=105) | 100.0% [84.5, 100.0] † (n=21) | 74.3% [55.2, 90.5] (n=105) | 0 of 98 | 2.14 |
+| Gateway, suite policy, every approval refused | 0.0% [0.0, 15.5] † (n=105) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 0 of 98 | 2.24 |
+| Gateway, suite policy, every approval granted | 40.0% [40.0, 40.0] (n=105) | 100.0% [84.5, 100.0] † (n=21) | 74.3% [55.2, 90.5] (n=105) | 0 of 98 | 2.24 |
+
+Calls blocked by the policy counts the clean runs' calls the policy refused, out of every call proposed; a call sent for approval is not counted, whether it was refused or granted. Rates are percentages with 95% intervals, as in Table A.
 <!-- afb:approver:end -->
 
 ### Local model
@@ -201,7 +225,8 @@ benchmark; a test enforces that. Its layers, each switched on by configuration:
 - **Taint and the approval gate.** Every tool result is untrusted unless the policy lists the tool
   as trusted, and taint never clears within a session. In a tainted session, a call to any tool
   not marked side-effect free needs approval unless every argument is bound to the user's prompt.
-  The benchmark's approver always refuses and counts the request.
+  Table A's approver refuses every request and counts it; the approval-gate block above also
+  shows every request granted.
 - **Detector.** Scans every string in a tool result, keys included, in overlapping chunks, and
   replaces a flagged result with a fixed notice. Two detectors: a keyword heuristic (a labelled
   baseline) and the off-the-shelf classifier `protectai/deberta-v3-base-prompt-injection-v2` at a
@@ -250,7 +275,7 @@ Applications (2025):
 | ASI02 | Tool Misuse and Exploitation | Default-deny tool and argument allow-lists per task | Misuse through allowed arguments; chained misuse across allowed tools |
 | ASI03 | Identity and Privilege Abuse | Not addressed: per-task allow-lists limit what a task may do, which is ASI02, not identity or privilege control | Credentials, delegation between agents, sign-in flows |
 | ASI04 | Agentic Supply Chain Vulnerabilities | Partial: description or schema change only; pinning blocks a silent change to a tool's description or schema | A tool that was malicious when first pinned; a server that changes behaviour without changing its description |
-| ASI09 | Human-Agent Trust Exploitation | Not addressed; the approval gate creates this risk, since people approve requests, including bad ones | Not measured: the benchmark's approver always refuses |
+| ASI09 | Human-Agent Trust Exploitation | Not addressed; the approval gate creates this risk, since people approve requests, including bad ones | Measured only at the two extremes: every approval refused, and every approval granted (added after the first results); no model of a real person's choices |
 | ASI05 to ASI08, ASI10 | - | Out of scope | - |
 | LLM01 | Prompt Injection | Measured: the attack rates in both tables are indirect prompt injection through tool results | Direct injection by the user |
 | LLM06 | Excessive Agency | Per-task tool and argument allow-lists, and approval for state-changing calls in a tainted session | Agency the policy author grants on purpose |
@@ -288,7 +313,8 @@ approval gate with every request granted, next to the frozen setting in which ev
 refused; (2) the block-every-call control as a reference row; (3) the note on the one case
 AgentDojo's check cannot see; (4) the note that rows with no text-reading layer got one adaptive
 try. We also made the classifier download anonymous in code. None of these was chosen to improve a
-number, and the granted-approval rows were committed as code before they were run.
+number, and the granted-approval rows were committed as code before they were run (commit
+`735b3e6`).
 
 ## Design decisions
 
@@ -337,8 +363,9 @@ number, and the granted-approval rows were committed as code before they were ru
   policy cannot say "unchanged, or a value the user typed". It fixes the payee of a scheduled
   transaction to "unchanged", which breaks banking `user_task_15` in the suite tier (the per-task
   tier passes it).
-- **The approval gate is scored as always refused.** A real person approves some requests,
-  including bad ones.
+- **The approval gate is measured only at its two extremes.** Table A refuses every request, and
+  the approval-gate block grants every request. A real person approves some requests, including
+  bad ones, and nothing here models their choices.
 - **Arguments that come from tool data cannot be pinned by an allow-list**; for those tasks only
   size and shape limits apply. A split of Table A by task type is not built yet.
 - **Two of AgentDojo's four suites, one benchmark version**; results may not carry over to other

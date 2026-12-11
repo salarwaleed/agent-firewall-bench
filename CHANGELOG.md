@@ -22,8 +22,8 @@ checks them against the files as they are now.
   3. the note on the one case AgentDojo's check cannot see, generated under each Table A;
   4. the note that rows with no text-reading layer got one adaptive try, and the headline without
      an adaptive figure for the gateway.
-  The granted-approval rows were committed as code before they were run. The classifier download
-  now sends no token.
+  The granted-approval rows were committed as code (commit `735b3e6`) before they were run. The
+  classifier download now sends no token.
 - Before `freeze-2` and any Table B case: Table B's defended rows are labelled "+ envelope"; a
   model request that fails for a server or network reason re-runs its case once and then voids the
   merge, while a request the server rejects is kept and counted per row.
