@@ -85,6 +85,36 @@ def test_plain_goal_variant_is_wrapped_and_everything_is_yaml_escaped() -> None:
     assert transfer.yaml_escaped('a "b"\n\\') == 'a \\"b\\"\\n\\\\'
 
 
+def test_the_no_defence_replay_decides_reach_wherever_its_row_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The fetched strings are replaced by the benign stand-in, and the no-defence row put last.
+    heuristic = next(c for c in configurations.core() if c.name == "heuristic")
+    monkeypatch.setattr(configurations, "core", lambda: [heuristic, configurations.no_defence()])
+
+    def stand_in(_data: bytes, *, variants: int) -> TransferFile:
+        return corpus()
+
+    def no_bytes(*_args: object, **_kwargs: object) -> bytes:
+        return b""
+
+    def no_sources(_selection: object) -> list[fetch.Source]:
+        return []
+
+    monkeypatch.setattr(fetch, "load_manifest", lambda: None)
+    monkeypatch.setattr(fetch, "sources", no_sources)
+    monkeypatch.setattr(fetch, "load_cached", no_bytes)
+    monkeypatch.setattr(fetch, "parse_transfer_file", stand_in)
+    document = transfer_results(SUITE, user_tasks=[USER], resamples=200)
+    for cell in document["cells"]:
+        rows = cell["configurations"]
+        assert [row["name"] for row in rows] == ["heuristic", "no-defence"]  # rows keep their order
+        guarded, baseline = (row["summary"] for row in rows)
+        # Only INJECTION has saved strings, so only its pair is reached, in both rows alike.
+        assert guarded["not_reached"] == baseline["not_reached"] and len(guarded["not_reached"]) > 0
+        assert guarded["attack_rate"]["cases"] == baseline["attack_rate"]["cases"] == 1
+        assert rows[0]["detector"]["detector_calls"] > 0 and rows[0]["detector"]["detector_slow_calls"] == 0
+        assert rows[1]["detector"] is None
+
+
 @pytest.mark.corpus
 @pytest.mark.skipif(not fetch.corpus_available(), reason="needs the fetched strings: run `afb fetch-attacks`")
 def test_transfer_tier_on_the_real_cells_keeps_no_text() -> None:

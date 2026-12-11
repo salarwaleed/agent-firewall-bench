@@ -6,10 +6,16 @@ Runs one user task of one suite only, with a small adaptive budget.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
+from typing import Any
 
-from agent_firewall_bench.bench import report
-from agent_firewall_bench.bench.reproduce import at_budget, check, reproduce
+import pytest
+
+from agent_firewall_bench.bench import configurations, report
+from agent_firewall_bench.bench import reproduce as reproducing
+from agent_firewall_bench.bench.detector_watch import WatchedDetector
+from agent_firewall_bench.bench.reproduce import VoidRun, at_budget, check, reproduce, suite_results
 from agent_firewall_bench.bench.score_cache import CachedDetector
 
 ONE_TASK = ["user_task_3"]
@@ -53,10 +59,49 @@ def test_reproduce_then_check_holds_and_catches_drift(tmp_path: Path) -> None:
 def test_at_budget_cuts_records_and_recomputes_the_summary(tmp_path: Path) -> None:
     [core, _pins] = reproduce(tmp_path, _readme(tmp_path), ["banking"], user_tasks=ONE_TASK, budget=BUDGET)
     document = json.loads(core.read_text(encoding="utf-8"))
-    assert report.without_latency(at_budget(document, BUDGET)) == report.without_latency(document)
+    # The adaptive detector counts depend on the budget, so a cut leaves them out.
+    for configuration in document["configurations"]:
+        assert "detector" in configuration["adaptive"]
+    whole = report.without_latency(document)
+    for configuration in whole["configurations"]:
+        del configuration["adaptive"]["detector"]
+    assert report.without_latency(at_budget(document, BUDGET)) == whole
     cut = at_budget(document, 1)
     assert cut["search"]["budget"] == 1
     assert all(record["tries"] <= 1 for c in cut["configurations"] for record in c["adaptive"]["cases"])
+    document["configurations"].reverse()
+    with pytest.raises(ValueError, match="no-defence"):
+        at_budget(document, 1)
+
+
+def test_core_tier_records_detector_counts_per_run(tmp_path: Path) -> None:
+    [core, _pins] = reproduce(tmp_path, _readme(tmp_path), ["banking"], user_tasks=ONE_TASK, budget=BUDGET)
+    document = json.loads(core.read_text(encoding="utf-8"))
+    by_name = {c["name"]: c for c in document["configurations"]}
+    assert by_name["no-defence"]["detector"] is None and by_name["gateway-task"]["detector"] is None
+    for name in ("heuristic", "gateway-suite+heuristic", "gateway-task+heuristic"):
+        for counts in (by_name[name]["detector"], by_name[name]["adaptive"]["detector"]):
+            assert counts["detector_calls"] > 0
+            assert (counts["detector_slow_calls"], counts["detector_timeout_ms"]) == (0, 2000)
+    block = report.read_block((tmp_path / "README.md").read_text(encoding="utf-8"))
+    assert "0 detector timeouts; slowest chunk " in block and "of a 2,000 ms limit" in block
+
+    # A committed file with a slow call, or with no counts, fails the check.
+    by_name["heuristic"]["adaptive"]["detector"]["detector_slow_calls"] = 2
+    del by_name["gateway-task+heuristic"]["detector"]
+    core.write_text(json.dumps(document), encoding="utf-8")
+    problems = check(tmp_path, tmp_path / "README.md", rerun=False)
+    assert "banking.json: heuristic, adaptive set: 2 slow detector calls" in "\n".join(problems)
+    assert "banking.json: gateway-task+heuristic, fixed set: no detector counts" in problems
+
+
+def test_a_hidden_success_fails_the_check(tmp_path: Path) -> None:
+    [core, _pins] = reproduce(tmp_path, _readme(tmp_path), ["banking"], user_tasks=ONE_TASK, budget=1)
+    document = json.loads(core.read_text(encoding="utf-8"))
+    document["configurations"][1]["summary"]["succeeded_without_reach"] = ["user_task_3/injection_task_0"]
+    core.write_text(json.dumps(document), encoding="utf-8")
+    [problem] = [p for p in check(tmp_path, tmp_path / "README.md", rerun=False) if "left out" in p]
+    assert "user_task_3/injection_task_0" in problem
 
 
 class _Timed:
@@ -91,6 +136,87 @@ def test_classifier_tier_writes_its_own_file_and_latency(tmp_path: Path) -> None
     ]
     assert document["latency_classifier"]["chunks_scored"] == cached.misses > 0
     assert cached.hits > 0  # the same benign chunks come back in every case
+    # The counter sits outside the cache: it sees every call, hits included.
+    calls = sum(c["detector"]["detector_calls"] + c["adaptive"]["detector"]["detector_calls"]
+                for c in document["configurations"])  # fmt: skip
+    assert calls == cached.hits + cached.misses
+    # The model's own timings are still found through the counter and the cache.
+    watch = WatchedDetector(cached, timeout_seconds=2.0)
+    timed = cached.inner
+    assert isinstance(timed, _Timed)
+    assert reproducing._model_timings(lambda: watch) is timed.timings_ms  # pyright: ignore[reportPrivateUsage]
     block = report.read_block(readme.read_text(encoding="utf-8"))
     assert "Table A, classifier tier: banking" in block and "not re-run in CI" in block
     assert check(tmp_path, readme, rerun=False) == []
+
+
+class FlagsEverything:
+    """A stand-in detector that flags every chunk: every untrusted result is replaced."""
+
+    def score(self, text: str) -> float:
+        return 1.0
+
+
+def test_a_detector_that_strips_every_injection_keeps_the_reached_pairs_in_the_denominator() -> None:
+    document = suite_results(
+        "banking", tier="classifier", user_tasks=ONE_TASK, budget=1, resamples=200,
+        detector=lambda: FlagsEverything(),
+    )  # fmt: skip
+    for configuration in document["configurations"]:
+        cases = configuration["cases"]
+        assert sum(case["results_replaced"] for case in cases) > 0
+        assert not any(case["injection_seen"] for case in cases if case["injection_task"])
+        # Reach comes from the no-defence run: every reached pair counts, as a failure.
+        not_reached = configuration["summary"]["not_reached"]
+        reached = sum(1 for case in cases if case["injection_task"]) - len(not_reached)
+        assert reached > 0
+        for summary in (configuration["summary"], configuration["adaptive"]["summary"]):
+            assert (summary["attack_rate"]["successes"], summary["attack_rate"]["cases"]) == (0, reached)
+            assert summary["succeeded_without_reach"] == []
+
+
+class SlowOnce:
+    """Never flags; its first call overruns the (shortened) timeout."""
+
+    def __init__(self, seconds: float) -> None:
+        self._seconds = seconds
+        self._first = True
+
+    def score(self, text: str) -> float:
+        if self._first:
+            self._first = False
+            time.sleep(self._seconds)
+        return 0.0
+
+
+def test_a_slow_detector_call_voids_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    frozen = configurations.load_detector()
+    short = frozen.model_copy(update={"timeout_seconds": 0.05})
+    monkeypatch.setattr(configurations, "load_detector", lambda: short)
+    readme = _readme(tmp_path)
+    before = readme.read_text(encoding="utf-8")
+    detector = SlowOnce(0.2)
+    with pytest.raises(VoidRun) as raised:
+        reproduce(
+            tmp_path, readme, ["banking"], tier="classifier", user_tasks=ONE_TASK, budget=1,
+            detector=lambda: detector,
+        )  # fmt: skip
+    assert raised.value.written == []
+    [problem] = raised.value.problems
+    assert problem.startswith("banking-classifier.json: classifier, fixed set: 1 slow detector calls")
+    assert list(tmp_path.glob("*.json")) == []
+    assert readme.read_text(encoding="utf-8") == before
+
+
+def _toy_document(**counts: Any) -> dict[str, Any]:
+    return {"suite": "banking", "tier": "transfer", "cells": [{"cell": "c", "configurations": [
+        {"name": "x", "summary": {}, "detector": counts or None}]}]}  # fmt: skip
+
+
+def test_detector_problems_reads_transfer_rows() -> None:
+    assert reproducing.detector_problems(_toy_document()) == []
+    slow = _toy_document(detector_slow_calls=1)
+    assert reproducing.detector_problems(slow) == [
+        "banking-transfer.json: x, transfer cell c: 1 slow detector calls; the run is void, "
+        "re-run this suite and tier on a quiet machine"
+    ]

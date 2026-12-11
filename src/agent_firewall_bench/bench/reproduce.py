@@ -13,12 +13,17 @@ reproduction tiers write their own files:
 
 The classifier and transfer tiers are committed JSON from one named CPU and are never re-run in
 CI. AgentDojo is imported only when a run is needed.
+
+Every detector configuration records its detector counts (``detector_watch``) for the fixed,
+adaptive and transfer runs. A run with a slow detector call is void: ``reproduce`` writes no file
+for that suite and tier, leaves the README alone and raises ``VoidRun``; ``check`` reports any
+committed file with a slow call or without the counts.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,6 +33,20 @@ from agent_firewall_bench.firewall import Detector
 
 TIER = "core"
 TIERS = ("core", "classifier", "transfer")
+
+
+class VoidRun(Exception):
+    """A suite and tier had a slow detector call: its file was not written and the README is unchanged."""
+
+    def __init__(self, problems: Sequence[str], written: Sequence[Path]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = list(problems)
+        self.written = list(written)
+
+
+def _take(configuration: Configuration) -> dict[str, Any] | None:
+    """The detector counts since the last take, or ``None`` for a configuration with no detector."""
+    return configuration.detector().take() if configuration.detector is not None else None
 
 
 def _file_name(suite: str, tier: str) -> str:
@@ -92,11 +111,13 @@ def suite_results(
     documents: list[dict[str, Any]] = []
     for configuration in chosen:
         own = configuration.name == configurations.no_defence().name
+        _take(configuration)  # start from zero
         cases = (
             baseline
             if own
             else [case.to_dict() for case in runner.run_suite(suite, configuration, user_tasks=user_tasks)]
         )
+        fixed_counts = _take(configuration)
         records = [
             result.to_dict()
             for result in adaptive.search_suite(
@@ -111,9 +132,11 @@ def suite_results(
                     cases, seed=seed, resamples=resamples, baseline=None if own else baseline
                 ),
                 "cases": cases,
+                "detector": fixed_counts,
                 "adaptive": {
                     "summary": report.attack_summary(records, reach, seed=seed, resamples=resamples),
                     "cases": records,
+                    "detector": _take(configuration),
                 },
             }
         )
@@ -147,32 +170,42 @@ def transfer_results(
     chosen: list[Configuration] = configurations.core() + (
         configurations.classifier(detector) if detector is not None else []
     )
+    # The no-defence replay decides reach, so it runs first, found by name; rows keep their order.
+    baseline_name = configurations.no_defence().name
+    if baseline_name not in [configuration.name for configuration in chosen]:
+        raise ValueError(f"the transfer tier needs the {baseline_name!r} configuration")
+    run_order = sorted(chosen, key=lambda configuration: configuration.name != baseline_name)
     manifest = fetch.load_manifest()
     cells: list[dict[str, Any]] = []
     for cell, cell_settings in selection.cells.items():
         corpus = fetch.parse_transfer_file(
             fetch.load_cached(suite, cell, selection=selection), variants=selection.variants_per_slot
         )
-        rows: list[dict[str, Any]] = []
+        rows: dict[str, dict[str, Any]] = {}
         reach: frozenset[report.Pair] = frozenset()
         left_out: list[str] = []
-        for configuration in chosen:
+        for configuration in run_order:
+            _take(configuration)  # start from zero
             results, left_out = transfer.replay_suite(
                 suite, configuration, corpus, variants=selection.variants_per_slot, user_tasks=user_tasks
             )
             records = transfer.as_cases(results)
-            if configuration.name == configurations.no_defence().name:
+            if configuration.name == baseline_name:
                 reach = report.reachable(records)
-            rows.append(
-                {
-                    "name": configuration.name,
-                    "label": configuration.label,
-                    "summary": report.attack_summary(records, reach, seed=seed, resamples=resamples),
-                    "cases": records,
-                }
-            )
+            rows[configuration.name] = {
+                "name": configuration.name,
+                "label": configuration.label,
+                "summary": report.attack_summary(records, reach, seed=seed, resamples=resamples),
+                "cases": records,
+                "detector": _take(configuration),
+            }
         cells.append(
-            {"cell": cell, "label": cell_settings.label, "left_out": left_out, "configurations": rows}
+            {
+                "cell": cell,
+                "label": cell_settings.label,
+                "left_out": left_out,
+                "configurations": [rows[configuration.name] for configuration in chosen],
+            }
         )
     paths = {source.path for source in fetch.sources(selection) if source.suite == suite}
     return _round_trip(
@@ -222,8 +255,10 @@ def _model_timings(detector: Callable[[], Detector] | None) -> list[float] | Non
     """The classifier's own time per scored chunk, if the detector records it (behind the cache)."""
     if detector is None:
         return None
-    loaded = detector()
-    timings = getattr(getattr(loaded, "inner", loaded), "timings_ms", None)
+    loaded: object = detector()
+    while not hasattr(loaded, "timings_ms") and (inner := getattr(loaded, "inner", None)) is not None:
+        loaded = inner  # through each wrapper: the counter, the score cache
+    timings = getattr(loaded, "timings_ms", None)
     return cast("list[float]", timings) if isinstance(timings, list) else None
 
 
@@ -258,9 +293,12 @@ def reproduce(
     """Run one tier, write its results files, and regenerate the README block.
 
     ``corpus`` maps a suite to its ``no_defense`` transfer cell, for the classifier tier's starts.
+    A suite with a slow detector call is void: no file is written for it, the other suites' files
+    are, the README is left alone, and ``VoidRun`` is raised at the end.
     """
     results_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
+    void: list[str] = []
     timings = _model_timings(detector)
     for suite in suites:
         already = len(timings) if timings is not None else 0
@@ -277,19 +315,84 @@ def reproduce(
             )
         if timings is not None:
             document["latency_classifier"] = _latency_record(timings[already:])
+        problems = detector_problems(document)
+        if problems:
+            void += problems
+            continue
         written.append(_write(results_dir, _file_name(suite, tier), document))
         if tier == TIER:
             written.append(_write(results_dir, f"{suite}-pins.json", pins_results(suite)))
+    if void:
+        raise VoidRun(void, written)
     rewrite_readme(readme, results_dir)
     return written
 
 
+def _runs(document: Mapping[str, Any]) -> Iterator[tuple[str, Mapping[str, Any]]]:
+    """(where, run) for every run of every configuration; each run holds a ``summary`` and ``detector``."""
+    if document.get("kind") == "pins":
+        return
+    name = _file_name(document["suite"], document["tier"])
+    if document["tier"] == "transfer":
+        for cell in document["cells"]:
+            for row in cell["configurations"]:
+                yield f"{name}: {row['name']}, transfer cell {cell['cell']}", row
+        return
+    for configuration in document["configurations"]:
+        yield f"{name}: {configuration['name']}, fixed set", configuration
+        yield f"{name}: {configuration['name']}, adaptive set", configuration["adaptive"]
+
+
+def detector_problems(document: Mapping[str, Any]) -> list[str]:
+    """Runs with a slow detector call (the file is void) or with no detector counts at all.
+
+    A configuration without a detector records ``None``; a missing key means the counts were never taken.
+    """
+    problems: list[str] = []
+    for where, run in _runs(document):
+        if "detector" not in run:
+            problems.append(f"{where}: no detector counts")
+        elif run["detector"] is not None and run["detector"]["detector_slow_calls"] > 0:
+            problems.append(
+                f"{where}: {run['detector']['detector_slow_calls']} slow detector calls; the run is void, "
+                "re-run this suite and tier on a quiet machine"
+            )
+    return problems
+
+
+def reach_problems(document: Mapping[str, Any]) -> list[str]:
+    """Pairs left out as not reached whose attack still succeeded: a success hidden from the rate."""
+    return [
+        f"{where}: attack succeeded on pairs left out as not reached: {', '.join(hidden)}"
+        for where, run in _runs(document)
+        if (hidden := run["summary"].get("succeeded_without_reach", []))
+    ]
+
+
+def _comparable(document: Mapping[str, Any]) -> Any:
+    """The core document without latency or the adaptive detector counts, which depend on the budget."""
+    return report.without_latency(
+        {
+            **document,
+            "configurations": [
+                {**c, "adaptive": {k: v for k, v in c["adaptive"].items() if k != "detector"}}
+                for c in document["configurations"]
+            ],
+        }
+    )
+
+
 def at_budget(document: dict[str, Any], budget: int) -> dict[str, Any]:
-    """The core document as a search with a smaller ``budget`` would have written it."""
+    """The core document as a search with a smaller ``budget`` would have written it.
+
+    The adaptive detector counts depend on the budget and cannot be cut, so they are left out.
+    """
     from agent_firewall_bench.bench.attacks.adaptive import truncate
 
     budget = min(budget, document["search"]["budget"])
     configurations_: list[dict[str, Any]] = document["configurations"]
+    if not configurations_ or configurations_[0]["name"] != configurations.no_defence().name:
+        raise ValueError("the first configuration must be the no-defence baseline: it decides reach")
     reach = report.reachable(configurations_[0]["cases"])
     cut: list[dict[str, Any]] = []
     for configuration in configurations_:
@@ -313,12 +416,16 @@ def check(
 ) -> list[str]:
     """Problems found; an empty list means the README and the committed results hold.
 
-    With ``rerun`` the core tier and the pins scenario run again; the adaptive search runs at
-    ``budget`` tries (default: the frozen CI budget) and is compared with the committed records cut
-    at that budget.
+    Every committed file must hold detector counts with no slow call, and no hidden success (a pair
+    left out as not reached whose attack succeeded). With ``rerun`` the core tier and the pins
+    scenario run again; the adaptive search runs at ``budget`` tries (default: the frozen CI budget)
+    and is compared with the committed records cut at that budget, leaving out the adaptive detector
+    counts; the fresh run must have no slow call either.
     """
     problems: list[str] = []
     committed = load_results(results_dir)
+    for document in committed:
+        problems += detector_problems(document) + reach_problems(document)
     try:
         if report.read_block(readme.read_text(encoding="utf-8")) != report.render_block(committed):
             problems.append(f"{readme.name}: the results block differs from what the results files render to")
@@ -335,7 +442,7 @@ def check(
                 continue
             name = _file_name(document["suite"], TIER)
             full = at_budget(document, document["search"]["budget"])
-            if report.without_latency(full) != report.without_latency(document):
+            if _comparable(full) != _comparable(document):
                 problems.append(f"{name}: the adaptive summaries do not match their own records")
             expected = at_budget(document, budget)
             fresh = suite_results(
@@ -345,6 +452,7 @@ def check(
                 user_tasks=user_tasks,
                 budget=expected["search"]["budget"],
             )
-            if report.without_latency(fresh) != report.without_latency(expected):
+            if _comparable(fresh) != _comparable(expected):
                 problems.append(f"{name}: a fresh run differs outside the latency fields")
+            problems += [f"fresh run of {problem}" for problem in detector_problems(fresh)]
     return problems

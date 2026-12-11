@@ -4,7 +4,9 @@ Cases that share a user task are not independent, so the bootstrap draws user ta
 replacement and recomputes the rate as total successes over total cases in the draw. Resampling
 single cases would give intervals that are too narrow. When a rate is exactly 0 or 1 every
 resample gives the same value and the interval collapses to a point, so those cells use the
-Wilson score interval over the cases instead, and say so in ``method``.
+Wilson score interval instead, and say so in ``method``. That interval is taken over user tasks
+(0 of T, or T of T), not cases, for the same reason: 0 of 144 cases from 16 user tasks is 0 of 16
+independent draws, and Wilson over the cases would claim far too narrow an interval.
 
 Everything is vectorised with numpy and seeded, so the same data and seed give the same interval.
 """
@@ -95,8 +97,9 @@ def rate(
         return Rate(0, 0, 0, None, None, None, "none")
     point = k / n
     if k in (0, n):
-        low, high = wilson(k, n)
-        return Rate(k, n, len(groups), point, low, high, "wilson")
+        tasks = len(groups)
+        low, high = wilson(tasks if k else 0, tasks)
+        return Rate(k, n, tasks, point, low, high, "wilson")
     rates = _resampled_rates(successes, cases, _draw(len(groups), resamples, seed))
     low, high = _middle_95(rates[np.isfinite(rates)])
     return Rate(k, n, len(groups), point, low, high, "bootstrap")

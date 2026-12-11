@@ -112,10 +112,18 @@ def _reproduce(args: argparse.Namespace) -> int:
             print("classifier files not found: the transfer tier runs without the classifier configurations")
     elif args.tier == "classifier":
         corpus = _neutral_cell()
-    written = reproduce.reproduce(
-        args.results_dir, args.readme, args.suite or SUITES, tier=args.tier, budget=args.budget,
-        detector=detector, corpus=corpus,
-    )  # fmt: skip
+    try:
+        written = reproduce.reproduce(
+            args.results_dir, args.readme, args.suite or SUITES, tier=args.tier, budget=args.budget,
+            detector=detector, corpus=corpus,
+        )  # fmt: skip
+    except reproduce.VoidRun as void:
+        for path in void.written:
+            print(f"wrote {path.as_posix()}")
+        for problem in void.problems:
+            print(problem)
+        print(f"void run: no file written for those suites; {args.readme.as_posix()} left unchanged")
+        return 1
     for path in written:
         print(f"wrote {path.as_posix()}")
     print(f"updated {args.readme.as_posix()}")

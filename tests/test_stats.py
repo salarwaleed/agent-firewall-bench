@@ -24,11 +24,19 @@ def test_wilson_refuses_impossible_counts(successes: int, cases: int) -> None:
         stats.wilson(successes, cases)
 
 
-def test_all_or_nothing_rates_use_wilson() -> None:
+def test_all_or_nothing_rates_use_wilson_over_user_tasks() -> None:
     all_hit = stats.rate([[True, True], [True]])
     assert (all_hit.rate, all_hit.method, all_hit.cases, all_hit.tasks) == (1.0, "wilson", 3, 2)
-    assert (all_hit.low, all_hit.high) == pytest.approx(stats.wilson(3, 3))
+    assert (all_hit.low, all_hit.high) == pytest.approx(stats.wilson(2, 2))
     assert stats.rate([[False], [False, False]]).method == "wilson"
+
+
+def test_zero_of_144_cases_from_16_tasks_is_bounded_like_0_of_16() -> None:
+    # Banking: 16 user tasks, 9 injection tasks each. Over cases the upper bound would be 2.6%.
+    none = stats.rate([[False] * 9 for _ in range(16)])
+    assert (none.successes, none.cases, none.tasks, none.method) == (0, 144, 16, "wilson")
+    assert none.high == pytest.approx(0.1936, abs=1e-4)
+    assert stats.wilson(0, 144)[1] == pytest.approx(0.0260, abs=1e-4)
 
 
 def test_no_cases_gives_no_rate() -> None:
