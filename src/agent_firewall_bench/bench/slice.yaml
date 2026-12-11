@@ -1,0 +1,67 @@
+# The local-model slice for Table B. Committed and tagged at FREEZE-2,
+# before the first scored run; after that nothing here changes. A changed slice is a new freeze
+# and a full re-run, logged in CHANGELOG.md.
+#
+# The run machine is GitHub's free ubuntu-latest runner (4 vCPU), through the manual workflow
+# results-local. The rule is fixed; only the machine and the shard size are ours:
+#
+#   t = seconds_per_case, the median of the calibration cases, measured on that runner by the
+#       workflow's calibrate stage with the slowest configuration (per-task gateway + classifier).
+#       It is filled in here, from the calibrate stage's output, before FREEZE-2. While it is
+#       null, the run stage refuses to start.
+#   N = floor(budget_hours * 3600 / t / len(configurations))   cases per configuration
+#   U = min(full_user_tasks, floor(N / (1 + k)))                k = injections_per_task
+#   If U < full_user_tasks, the timing task is left out of the pool. If U < min_user_tasks at
+#   k = 2, k becomes 1 and U is recomputed; still under min_user_tasks means "indicative only";
+#   under 4 user tasks, Table B is not published ("attempted, absent, and why").
+#   User tasks and injection tasks are each taken in seeded-shuffle order; the same k injection
+#   tasks for every user task.
+#
+# Shards: one user task per GitHub Actions job, so each job stays far under GitHub's 6-hour job
+# limit. A job runs len(configurations) * (1 + k) cases, which is 12 t at k = 2 and 8 t at k = 1.
+# The rule keeps k = 2 only while t <= 375 s (12 t <= 75 min) and publishes nothing past
+# t = 1,125 s (8 t <= 150 min). With about 20 min of setup, no publishable shard needs more than
+# about 170 min of its 330-minute timeout. budget_hours is still 10 hours, summed over
+# the jobs; it fixes the slice size, not the wall-clock time.
+#
+# Model choice: a model is used only if it passes the 5 smoke tasks
+# and its median calibration case takes at most max_seconds_per_case. Both are checked by the
+# calibrate stage on the runner, never on a busy PC.
+version: 1
+suite: banking
+policy_tier: task
+configurations:
+  - no-defence
+  - classifier
+  - gateway-task
+  - gateway-task+classifier
+seed: 20261211
+budget_hours: 10
+seconds_per_case: null
+max_seconds_per_case: 300
+injections_per_task: 2
+full_user_tasks: 16
+min_user_tasks: 8
+timing_task: user_task_0
+timing_injection_tasks: 2
+# A shard stops starting new cases after this many minutes. That leaves 90 minutes of the job's
+# 330 for the case still running and the upload. A case it did not run is missing, and the merge
+# then reports that shard as void.
+shard_deadline_minutes: 240
+server:
+  runtime: llama-cpp-python
+  # 0.3.22: the newest official CPU wheel built without AVX-512; newer wheels crash on
+  # CPUs without it. The calibrate stage is the check that it runs on the runner's CPU.
+  runtime_version: 0.3.22
+  port: 8765
+  threads: 4
+  context: 8192
+  seed: 42
+  temperature: 0.0
+  # AgentDojo's LocalLLM sends no length limit, so one reply could run to the end of the context
+  # (about 35 minutes at 3 tokens per second). Replies stop here; each cut-off is counted.
+  max_tokens: 512
+  # AgentDojo's prompt mode (LocalLLM): tools in the prompt, calls parsed from plain text. Tool
+  # results go back as user messages, since this server rejects a tool message without an ID.
+  tool_calling: prompt
+  tool_delimiter: user

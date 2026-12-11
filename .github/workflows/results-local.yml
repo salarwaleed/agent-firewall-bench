@@ -1,0 +1,203 @@
+name: results-local
+
+# Table B: one small local model on CPU, behind the firewall. Started by hand only, in two stages:
+#
+#   stage=calibrate  smoke tasks, then seconds per case on this runner with the slowest
+#                    configuration. Prints the slice the rule gives. Nothing from the timing
+#                    cases is kept but seconds. Its median goes into bench/slice.yaml, which is
+#                    then committed and tagged freeze-2 before any scored run.
+#   stage=run        the frozen slice: one job per user task, then a merge job.
+#
+# No secrets and no paid service. The model runs in llama-cpp-python's server on 127.0.0.1 inside
+# the job; the GGUF file and the classifier are downloaded anonymously from Hugging Face at
+# pinned revisions, and each file's SHA-256 is checked before use. Every case records the one
+# address it sent requests to, and the merge refuses any other.
+#
+# Time per job, against GitHub's 6-hour job limit (timeout 330 min). A run job holds one user
+# task: 4 configurations x (1 clean + k attack) cases = 12 t at k = 2, 8 t at k = 1, where t is
+# the calibrated seconds per case. The slice rule keeps k = 2 only while t <= 375 s (75 min) and
+# publishes nothing past t = 1,125 s (8 t = 150 min), so a publishable job needs at most about
+# 150 min of model time plus about 20 min of setup (install, a 2.5 GB model, a 740 MB classifier,
+# server start). A job starts no new case after 240 min; a case it did not run is missing, and
+# the merge reports that job as void instead of dropping it.
+#
+# Calibration: 5 smoke tasks with at most 6 model turns each, then 3 timed cases. At the 5-minute
+# selection limit that is about 15 min of cases; 90 min covers a model up to about 4x slower, and
+# a model that slow fails the selection rule anyway.
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "calibrate (before freeze-2) or run (the frozen slice)"
+        required: true
+        type: choice
+        options: [calibrate, run]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: results-local
+  cancel-in-progress: false
+
+env:
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+
+jobs:
+  calibrate:
+    name: calibrate (smoke tasks and seconds per case)
+    if: inputs.stage == 'calibrate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.0"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Model files from the cache (checked against the locks before use)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-${{ hashFiles('detectors/detector.lock.json', 'src/agent_firewall_bench/bench/local-model.lock.json') }}
+      - name: Install (locked)
+        run: uv sync --locked --extra detector --extra local
+      - name: Model files, pinned revisions, SHA-256 checked
+        run: |
+          uv run afb fetch-detector
+          uv run afb fetch-local-model
+      - name: Start the model server on 127.0.0.1
+        run: |
+          mkdir -p runs/local
+          nohup uv run afb local-server > runs/local/server.log 2>&1 &
+      - name: Smoke tasks and seconds per case (waits for the server)
+        run: uv run afb local-calibrate --out runs/local/calibration.json
+      - name: Upload the calibration (seconds and pass counts only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-calibration-${{ github.run_attempt }}
+          path: runs/local/calibration.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  plan:
+    name: the frozen slice
+    if: inputs.stage == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      user_tasks: ${{ steps.slice.outputs.user_tasks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.0"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install (locked)
+        run: uv sync --locked
+      - name: The frozen slice (refuses to start before freeze-2 sets seconds per case)
+        id: slice
+        run: |
+          uv run afb local-plan
+          echo "user_tasks=$(uv run afb local-plan --json)" >> "$GITHUB_OUTPUT"
+
+  shard:
+    name: user task ${{ matrix.user_task }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        user_task: ${{ fromJSON(needs.plan.outputs.user_tasks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.0"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Model files from the cache (checked against the locks before use)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-${{ hashFiles('detectors/detector.lock.json', 'src/agent_firewall_bench/bench/local-model.lock.json') }}
+      - name: Install (locked)
+        run: uv sync --locked --extra detector --extra local
+      - name: Model files, pinned revisions, SHA-256 checked
+        run: |
+          uv run afb fetch-detector
+          uv run afb fetch-local-model
+      - name: Start the model server on 127.0.0.1
+        run: |
+          mkdir -p runs/local
+          nohup uv run afb local-server > runs/local/server.log 2>&1 &
+      - name: Cases from an earlier attempt of this job, if any (the run resumes from them)
+        if: github.run_attempt != '1'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: local-cases-${{ matrix.user_task }}-*
+          path: cases
+          merge-multiple: true
+      - name: This user task's cases (waits for the server; no new case after 240 min)
+        env:
+          USER_TASK: ${{ matrix.user_task }}
+        run: uv run afb reproduce --mode local --user-task "$USER_TASK" --cases-dir cases
+      - name: Upload the case files (IDs, outcomes and counts only, never model or attack text)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-cases-${{ matrix.user_task }}-${{ github.run_attempt }}
+          path: cases/*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  merge:
+    name: merge the shards
+    needs: shard
+    if: always() && needs.shard.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.0"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install (locked)
+        run: uv sync --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: local-cases-*
+          path: shards
+      - name: Merge (fails, writing nothing, if any case is missing, raised, or came from elsewhere)
+        run: uv run afb merge --mode local --from shards
+      - name: README blocks match the results
+        run: uv run afb check-readme
+      - name: Upload Table B and README
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-local-merged-${{ github.run_attempt }}
+          path: |
+            results/local/*.json
+            README.md
+          retention-days: 30

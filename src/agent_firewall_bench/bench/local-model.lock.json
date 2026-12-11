@@ -1,0 +1,12 @@
+{
+  "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+  "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+  "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+  "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+  "size": 2497281120,
+  "licence": "apache-2.0",
+  "gated": false,
+  "base_model": "Qwen/Qwen3-4B-Instruct-2507",
+  "quantisation": "Q4_K_M",
+  "source_note": "Third-party quantisation: neither Qwen nor ggml-org publishes a GGUF of the 2507 build. The 2507 build is preferred because it writes no thinking text, which costs minutes per reply on a CPU. Base model and this repo are both Apache-2.0 and not gated."
+}

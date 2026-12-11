@@ -101,3 +101,16 @@ def test_new_commands_listed(capsys: pytest.CaptureFixture[str]) -> None:
     cli.main([])
     out = capsys.readouterr().out
     assert all(name in out for name in ("fetch-attacks", "fetch-detector", "pins"))
+
+
+def test_local_and_merge_commands_listed(capsys: pytest.CaptureFixture[str]) -> None:
+    cli.main([])
+    out = capsys.readouterr().out
+    for name in ("merge", "fetch-local-model", "local-server", "local-calibrate", "local-plan"):
+        assert name in out
+
+
+def test_local_stages_refuse_before_the_calibration(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["local-plan"]) == 1
+    assert cli.main(["reproduce", "--mode", "local"]) == 1
+    assert capsys.readouterr().out.count("run the calibrate stage") == 2

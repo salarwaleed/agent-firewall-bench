@@ -22,8 +22,11 @@ detector = [
     "tokenizers>=0.20",
 ]
 # Local model server for Table B. Wheels only, from the project's official CPU index (see [tool.uv]).
+# 0.3.22 is the newest official CPU wheel built without AVX-512; newer ones crash on
+# CPUs without it. The GGUF file is downloaded anonymously from Hugging Face.
 local = [
-    "llama-cpp-python[server]>=0.3",
+    "huggingface-hub>=0.30",
+    "llama-cpp-python[server]==0.3.22",
 ]
 
 [project.scripts]

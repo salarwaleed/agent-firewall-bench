@@ -78,3 +78,20 @@ SOFTWARE.
   Hugging Face at revision `90c9989b1a342275dd0d1a95aad283c04e075671` and are not redistributed.
 - Source: https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2
 - Licence: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+
+## Qwen3-4B-Instruct-2507 (GGUF build)
+
+- Use: optional `local` extra, for Table B. One GGUF file, `Qwen3-4B-Instruct-2507-Q4_K_M.gguf`,
+  is downloaded at run time from Hugging Face (`unsloth/Qwen3-4B-Instruct-2507-GGUF`, revision
+  `a06e946bb6b655725eafa393f4a9745d460374c9`), checked against its SHA-256 in
+  `src/agent_firewall_bench/bench/local-model.lock.json`, and not redistributed. Base model:
+  `Qwen/Qwen3-4B-Instruct-2507`.
+- Source: https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF
+- Licence: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+
+## llama-cpp-python
+
+- Use: optional `local` extra, pinned to `llama-cpp-python[server]==0.3.22` from the project's
+  official CPU wheel index; it serves the local model on 127.0.0.1. Not redistributed.
+- Source: https://github.com/abetlen/llama-cpp-python
+- Licence: MIT

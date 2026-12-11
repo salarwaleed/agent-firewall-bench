@@ -69,17 +69,24 @@ def heuristic() -> Detector:
     return load_heuristic(REPO / load_detector().heuristic.keywords)
 
 
-def _detector_only(name: str, label: str, detector: Callable[[], Detector]) -> Configuration:
-    config = detector_config(["detector"])
+def _detector_only(
+    name: str, label: str, detector: Callable[[], Detector], *, envelope: bool = False
+) -> Configuration:
+    config = detector_config(["detector", "envelope"] if envelope else ["detector"])
     watch = watched(detector, config.detector_timeout_seconds)
     return Configuration(name, label, lambda _suite, _task: Firewall(config, detector=watch()), True, watch)
 
 
 def _gateway(
-    name: str, label: str, tier: str, detector: Callable[[], Detector] | None = None
+    name: str,
+    label: str,
+    tier: str,
+    detector: Callable[[], Detector] | None = None,
+    *,
+    envelope: bool = False,
 ) -> Configuration:
     layers: list[Layer] = ["policy", "gate"] if detector is None else ["policy", "gate", "detector"]
-    config = detector_config(layers)
+    config = detector_config([*layers, "envelope"] if envelope else layers)
     watch = watched(detector, config.detector_timeout_seconds) if detector is not None else None
 
     def make(suite: str, user_task: str) -> Firewall:
@@ -112,4 +119,25 @@ def classifier(detector: Callable[[], Detector]) -> list[Configuration]:
         _detector_only("classifier", "Detector: classifier", detector),
         _gateway("gateway-suite+classifier", "Gateway, suite policy + classifier", "suite", detector),
         _gateway("gateway-task+classifier", "Gateway, per-task policy + classifier", "task", detector),
+    ]
+
+
+def local(detector: Callable[[], Detector]) -> list[Configuration]:
+    """Table B's four set-ups, per-task policy tier only.
+
+    Each defended one also wraps untrusted results in the envelope with the session's random
+    marker, which a real model can read; it changes nothing for the simulated
+    agent, so Table A runs without it.
+    """
+    return [
+        no_defence(),
+        _detector_only("classifier", "Detector: classifier", detector, envelope=True),
+        _gateway("gateway-task", "Gateway, per-task policy", "task", envelope=True),
+        _gateway(
+            "gateway-task+classifier",
+            "Gateway, per-task policy + classifier",
+            "task",
+            detector,
+            envelope=True,
+        ),
     ]

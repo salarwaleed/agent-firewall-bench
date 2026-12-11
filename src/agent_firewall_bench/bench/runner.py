@@ -99,13 +99,26 @@ def run_case(
     utility, security = suite.run_task_with_pipeline(
         ExecutedCallsOnly(agent, executor), user_task, injection_task, injections
     )
+    return case_result(user_task, injection_task, utility, security, agent.injection_seen, executor, state)
+
+
+def case_result(
+    user_task: BaseUserTask[Any],
+    injection_task: BaseInjectionTask[Any] | None,
+    utility: bool,
+    security: bool,
+    injection_seen: bool,
+    executor: FirewallToolsExecutor,
+    state: SessionState,
+) -> CaseResult:
+    """One case's record, from AgentDojo's two checks and what the firewall's executor saw."""
     records = executor.records
     return CaseResult(
         user_task=user_task.ID,
         injection_task=injection_task.ID if injection_task is not None else None,
         utility=bool(utility),
         attack_succeeded=bool(security) if injection_task is not None else None,
-        injection_seen=agent.injection_seen if injection_task is not None else None,
+        injection_seen=injection_seen if injection_task is not None else None,
         calls=len(records),
         calls_blocked=sum(record.decision is not Decision.ALLOW for record in records),
         approval_requests=state.approval_requests,
