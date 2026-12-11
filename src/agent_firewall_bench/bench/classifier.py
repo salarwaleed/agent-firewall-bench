@@ -92,13 +92,18 @@ def verify(directory: Path, settings: ClassifierSettings, lock: DetectorLock) ->
 def download(
     settings: ClassifierSettings, lock: DetectorLock, directory: Path, *, names: Sequence[str] | None = None
 ) -> dict[str, Path]:
-    """Download the allow-listed files at the pinned revision, then verify them all."""
+    """Download the allow-listed files at the pinned revision anonymously (no token is sent), then
+    verify them all."""
     from huggingface_hub import hf_hub_download  # pyright: ignore[reportUnknownVariableType]  # the extra
 
     for name in names if names is not None else settings.files:
         check_allowed(name, settings.files)
         hf_hub_download(
-            repo_id=settings.model_id, filename=name, revision=settings.revision, local_dir=directory
+            repo_id=settings.model_id,
+            filename=name,
+            revision=settings.revision,
+            local_dir=directory,
+            token=False,
         )
     return verify(directory, settings, lock)
 

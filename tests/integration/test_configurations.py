@@ -19,12 +19,12 @@ class NeverFlags:
         return 0.0
 
 
-ALL = configurations.core() + configurations.classifier(lambda: NeverFlags())
+ALL = configurations.core_tier() + configurations.classifier(lambda: NeverFlags())
 
 
 def test_names_are_distinct_and_text_readers_marked() -> None:
     names = [configuration.name for configuration in ALL]
-    assert len(set(names)) == len(names) == 9
+    assert len(set(names)) == len(names) == 12
     assert {c.name for c in ALL if c.reads_text} == {
         "heuristic",
         "gateway-suite+heuristic",

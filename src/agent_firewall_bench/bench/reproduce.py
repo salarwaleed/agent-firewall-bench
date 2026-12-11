@@ -4,7 +4,8 @@ The README block must always equal what the committed results files render to. T
 reproduction tiers write their own files:
 
 - ``core`` (``<suite>.json`` and ``<suite>-pins.json``): no defence, the keyword heuristic and the
-  gateways, on the fixed and adaptive sets, plus the pins scenario. ``--rerun`` runs it again and
+  gateways, on the fixed and adaptive sets, plus the reference rows added after the first results
+  (``configurations.references``) and the pins scenario. ``--rerun`` runs it again and
   it must match outside the latency fields. The adaptive part is re-run at the CI budget: every
   try is fixed by the seed and the case IDs, so a smaller budget must give exactly the committed
   records cut at that budget.
@@ -101,7 +102,7 @@ def suite_results(
     search = settings.load_search()
     budget = budget if budget is not None else search.budget
     if tier == TIER:
-        chosen = configurations.core()
+        chosen = configurations.core_tier()
     elif detector is not None:
         chosen = configurations.classifier(detector)
     else:
@@ -130,6 +131,7 @@ def suite_results(
             {
                 "name": configuration.name,
                 "label": configuration.label,
+                "reads_text": configuration.reads_text,
                 "summary": report.summarise(
                     cases, seed=seed, resamples=resamples, baseline=None if own else baseline
                 ),
@@ -258,6 +260,7 @@ def blocks(results_dir: Path) -> dict[str, str]:
     return {
         report.RESULTS: report.render_block(simulated),
         report.HEADLINE: report.render_headline(simulated),
+        report.APPROVER: report.render_approver_block(simulated),
         report.LOCAL: report.render_local_block(load_results(local_dir(results_dir))),
     }
 

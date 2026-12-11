@@ -22,22 +22,30 @@ ONE_TASK = ["user_task_3"]
 BUDGET = 4
 
 
-def _readme(tmp_path: Path) -> Path:
+def _readme(tmp_path: Path, *blocks: str) -> Path:
     readme = tmp_path / "README.md"
-    readme.write_text(f"# x\n\n{report.START_MARKER}\nold\n{report.END_MARKER}\n", encoding="utf-8")
+    others = "".join(f"{start}\nold\n{end}\n" for start, end in map(report.markers, blocks))
+    readme.write_text(f"# x\n\n{report.START_MARKER}\nold\n{report.END_MARKER}\n{others}", encoding="utf-8")
     return readme
 
 
 def test_reproduce_then_check_holds_and_catches_drift(tmp_path: Path) -> None:
-    readme = _readme(tmp_path)
+    readme = _readme(tmp_path, report.HEADLINE, report.APPROVER)
     results = tmp_path / "results" / "sim"
 
     written = reproduce(results, readme, ["banking"], user_tasks=ONE_TASK, budget=BUDGET)
 
     assert [path.name for path in written] == ["banking.json", "banking-pins.json"]
-    block = report.read_block(readme.read_text(encoding="utf-8"))
+    text = readme.read_text(encoding="utf-8")
+    block = report.read_block(text)
     assert "Table A: banking" in block and "No defence" in block and "Pins scenario" in block
     assert "Gateway, per-task policy + keyword heuristic" in block and "Attack rate, adaptive" in block
+    # The reference rows added after the first results: the control in Table A, the granted rows apart.
+    assert "| Control: block every call |" in block and "every approval granted" not in block
+    assert "got one try per case" in block
+    approver = report.read_block(text, report.APPROVER)
+    assert "| Gateway, per-task policy, every approval granted |" in approver
+    assert "Blocking every call finishes" in report.read_block(text, report.HEADLINE)
     # Re-run at the full budget and at a smaller one: a smaller budget is an exact prefix.
     assert check(results, readme, rerun=True, user_tasks=ONE_TASK, budget=BUDGET) == []
     assert check(results, readme, rerun=True, user_tasks=ONE_TASK, budget=2) == []
@@ -78,7 +86,17 @@ def test_core_tier_records_detector_counts_per_run(tmp_path: Path) -> None:
     [core, _pins] = reproduce(tmp_path, _readme(tmp_path), ["banking"], user_tasks=ONE_TASK, budget=BUDGET)
     document = json.loads(core.read_text(encoding="utf-8"))
     by_name = {c["name"]: c for c in document["configurations"]}
+    assert list(by_name) == [c.name for c in configurations.core_tier()]
     assert by_name["no-defence"]["detector"] is None and by_name["gateway-task"]["detector"] is None
+    # The reference rows: the control blocks every call; granting approvals leaves only policy blocks.
+    control = by_name[configurations.BLOCK_EVERY_CALL]
+    assert all(case["calls_blocked"] == case["calls"] > 0 for case in control["cases"])
+    refused, granted = by_name["gateway-task"], by_name[f"gateway-task{configurations.GRANTED}"]
+    assert granted["reads_text"] is False and all(r["tries"] == 1 for r in granted["adaptive"]["cases"])
+    requests = [sum(c["approval_requests"] for c in row["cases"] if c["injection_task"] is None)
+                for row in (refused, granted)]  # fmt: skip
+    assert requests[0] == requests[1] > 0  # the same clean route asks the same approvals
+    assert report.policy_blocks(granted, granted=True)[0] == report.policy_blocks(refused, granted=False)[0]
     for name in ("heuristic", "gateway-suite+heuristic", "gateway-task+heuristic"):
         for counts in (by_name[name]["detector"], by_name[name]["adaptive"]["detector"]):
             assert counts["detector_calls"] > 0

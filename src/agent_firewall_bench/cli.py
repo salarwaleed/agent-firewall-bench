@@ -217,10 +217,16 @@ def _reproduce_local(args: argparse.Namespace) -> int:
     rule, lock, client, llm = ready
     tasks = args.user_task or list(chosen.user_tasks)
     deadline = time.monotonic() + rule.shard_deadline_minutes * 60
+
+    def server_back() -> bool:
+        from agent_firewall_bench.bench.agents import local
+
+        return local.wait_for_server(rule.server, timeout_seconds=SERVER_WAIT_SECONDS)
+
     try:
         done, left = local_run.run_cases(
             rule, lock, chosen, tasks, args.cases_dir,
-            detector=_classifier(), client=client, llm=llm, deadline=deadline,
+            detector=_classifier(), client=client, llm=llm, deadline=deadline, server_back=server_back,
         )  # fmt: skip
     except local_run.SliceError as error:
         print(error)

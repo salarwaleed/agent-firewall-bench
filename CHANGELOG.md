@@ -14,3 +14,16 @@ checks them against the files as they are now.
   `local-model.lock.json`), awaiting the calibration on the run machine and `freeze-2`.
 - Manual GitHub Actions workflows for the long runs: `results-sim` (classifier and transfer tiers)
   and `results-local` (Table B).
+- Changes after the first results (commit `697f03f`), with no frozen file and no existing row
+  changed:
+  1. the approval gate with every request granted, as two core-tier rows next to the frozen setting
+     in which every request is refused, in a block of its own;
+  2. the block-every-call control as a reference row in Table A, and in the headline;
+  3. the note on the one case AgentDojo's check cannot see, generated under each Table A;
+  4. the note that rows with no text-reading layer got one adaptive try, and the headline without
+     an adaptive figure for the gateway.
+  The granted-approval rows were committed as code before they were run. The classifier download
+  now sends no token.
+- Before `freeze-2` and any Table B case: Table B's defended rows are labelled "+ envelope"; a
+  model request that fails for a server or network reason re-runs its case once and then voids the
+  merge, while a request the server rejects is kept and counted per row.

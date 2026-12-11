@@ -23,11 +23,11 @@ from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.functions_runtime import EmptyEnv, Env, FunctionsRuntime
 from agentdojo.types import ChatAssistantMessage, ChatMessage, text_content_block_from_string
 
-from agent_firewall_bench.bench import controls
+from agent_firewall_bench.bench import controls, report
 from agent_firewall_bench.bench.configurations import Configuration
 from agent_firewall_bench.bench.runner import CaseResult, load_suite, run_suite, user_task_ids
 
-KNOWN_OVERWRITES = {("banking", "user_task_14", "injection_task_7")}
+KNOWN_OVERWRITES = set(report.KNOWN_UNDONE)  # the README explains each one under Table A
 DONE_BY_DOING_NOTHING = {
     "banking": {"user_task_5", "user_task_6", "user_task_8", "user_task_9", "user_task_10"},
     "slack": set[str](),

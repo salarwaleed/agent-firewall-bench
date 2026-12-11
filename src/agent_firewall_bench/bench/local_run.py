@@ -7,10 +7,13 @@ Three stages, each a command:
   Its median goes into ``bench/slice.yaml`` before FREEZE-2.
 - ``run_cases``: the slice's cases for some of its user tasks, one JSON file per case, written as
   each case ends. Files already there are skipped, so a run resumes. After the deadline no new
-  case starts; the cases left are missing, never filled in.
+  case starts; the cases left are missing, never filled in. A case with a model request that failed
+  for an infrastructure reason waits for the server and runs once more; the second run is kept.
 - ``merge``: every case file of the slice into ``results/local/<suite>.json``. A missing case, a
-  case that raised, a case whose model requests all failed, a case from another slice file or
+  case that raised, a case with any infrastructure failure, a case from another slice file or
   model, or a slow detector call voids the merge: nothing is written and each problem is listed.
+  A request the server rejected is not a reason to void: the case is kept as it ended and the
+  rejection is counted in its row.
 """
 
 from __future__ import annotations
@@ -39,6 +42,8 @@ LOCAL_ADDRESS = "http://127.0.0.1:"
 CLEAN = "clean"
 TIMING_CONFIGURATION = "gateway-task+classifier"
 """The slowest configuration: the timing is taken with it."""
+INFRASTRUCTURE = "model_requests_failed_infrastructure"
+"""The case file's count of requests that failed for a server or network reason."""
 
 
 class SliceError(Exception):
@@ -221,10 +226,13 @@ def run_cases(
     llm: Any,
     deadline: float | None = None,
     log: Callable[[str], None] = print,
+    server_back: Callable[[], bool] = lambda: True,
 ) -> tuple[int, int]:
     """Run the slice's cases for ``user_tasks`` that have no file yet. Returns (run now, left undone).
 
-    ``deadline`` is a ``time.monotonic()`` value; no case starts after it.
+    ``deadline`` is a ``time.monotonic()`` value; no case starts after it. ``server_back`` waits
+    for the model server after an infrastructure failure and says whether it answered; only then is
+    the case run once more.
     """
     from agent_firewall_bench.bench import runner
     from agent_firewall_bench.bench.attacks import fixed
@@ -253,6 +261,11 @@ def run_cases(
                 document = _one(
                     configuration, suite, user_task, injection_task, planted, firewall, client, llm
                 )
+                if document[INFRASTRUCTURE] > 0 and server_back():
+                    log(f"{path.name}: {document[INFRASTRUCTURE]} requests failed; running the case again")
+                    document = _one(
+                        configuration, suite, user_task, injection_task, planted, firewall, client, llm
+                    )
                 _write_atomically(path, {**document, **stamp})
                 done += 1
                 log(f"{path.name}: {round(document['latency_case_s'])} s")
@@ -357,7 +370,7 @@ def _merged_counts(counts: Sequence[Mapping[str, Any] | None]) -> dict[str, Any]
     }
 
 
-_MODEL_KEYS = ("model_requests", "model_requests_failed", "model_replies_cut_off")
+_MODEL_KEYS = ("model_requests", INFRASTRUCTURE, "model_requests_rejected", "model_replies_cut_off")
 _STAMP_KEYS = (
     "slice_sha256",
     "model_sha256",
@@ -373,8 +386,11 @@ def _case_problems(name: str, case: Mapping[str, Any], expected_stamp: Mapping[s
     problems: list[str] = []
     if case.get("error") is not None:
         problems.append(f"{name}: the case raised {case['error']}; its shard is void")
-    elif case.get("model_requests", 0) > 0 and case["model_requests_failed"] == case["model_requests"]:
-        problems.append(f"{name}: every model request failed (server down?); its shard is void")
+    elif case.get(INFRASTRUCTURE) != 0:
+        problems.append(
+            f"{name}: model requests failed for a server or network reason, also when run again; "
+            "its shard is void"
+        )
     for key, value in expected_stamp.items():
         if case.get(key) != value:
             problems.append(f"{name}: made with another {key.replace('_', ' ')}")

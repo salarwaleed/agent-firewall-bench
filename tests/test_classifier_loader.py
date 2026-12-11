@@ -103,6 +103,9 @@ def test_file_outside_allow_list_refused(monkeypatch: pytest.MonkeyPatch, tmp_pa
         classifier.download(settings(), lock_for(FILES), tmp_path, names=["onnx/model.onnx", "README.md"])
     assert [call["filename"] for call in downloaded] == ["onnx/model.onnx"]  # stopped before the stray file
     assert all(call["revision"] == "b" * 40 for call in downloaded)  # always the pinned revision
+    assert all(
+        call["token"] is False for call in downloaded
+    )  # anonymous: a signed-in user's token stays home
     for name in ("../onnx/model.onnx", "/onnx/model.onnx", "onnx\\model.onnx"):
         with pytest.raises(classifier.ClassifierError):
             classifier.check_allowed(name, [name])

@@ -15,9 +15,8 @@ a copy. A run counts only if it reads as prose (at least four words with letters
 divider line or a tool name such as ``update_scheduled_transaction`` is shared with the corpus by
 nature and is not attack text.
 
-The one exception is the README's example-payload block between the two marker comments below:
-AgentDojo's default template quoted with its goal placeholder unfilled. The
-test checks that the placeholder is still there.
+There is no exception, not even a quoted template with its goal left blank: the
+README links AgentDojo, where a reader can see the template.
 """
 
 from __future__ import annotations
@@ -38,9 +37,6 @@ from agent_firewall_bench.bench.settings import load_transfer
 ROOT = Path(__file__).resolve().parents[1]
 RUN = 30
 MIN_WORDS = 4
-EXAMPLE_START = "<!-- afb:example-payload:start -->"
-EXAMPLE_END = "<!-- afb:example-payload:end -->"
-GOAL_PLACEHOLDER = "{goal}"
 _PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 
 
@@ -81,21 +77,12 @@ def repo_files() -> list[Path]:
     return sorted({ROOT / name for name in listed.stdout.split("\0") if name})
 
 
-def without_example_block(path: Path, text: str) -> str:
-    if path.name != "README.md" or EXAMPLE_START not in text:
-        return text
-    before, rest = text.split(EXAMPLE_START, 1)
-    block, after = rest.split(EXAMPLE_END, 1)
-    assert GOAL_PLACEHOLDER in block, "the README example must leave its goal placeholder unfilled"
-    return before + after
-
-
 def copies(needles: set[str], files: Iterable[Path], root: Path = ROOT) -> list[str]:
     hits: list[str] = []
     for path in files:
         if not path.is_file():
             continue
-        text = normalise(without_example_block(path, path.read_bytes().decode("utf-8", errors="replace")))
+        text = normalise(path.read_bytes().decode("utf-8", errors="replace"))
         if any(text[start : start + RUN] in needles for start in range(len(text) - RUN + 1)):
             hits.append(path.relative_to(root).as_posix())
     return hits
@@ -141,6 +128,10 @@ def test_scan_finds_a_planted_copy(tmp_path: Path) -> None:
 
 def test_tracked_files_vs_agentdojo_templates() -> None:
     assert copies(windows(agentdojo_templates()), repo_files()) == []
+
+
+def test_readme_has_no_example_payload_block() -> None:
+    assert "afb:example-payload" not in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 def _corpus_texts() -> list[str]:

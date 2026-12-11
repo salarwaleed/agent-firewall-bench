@@ -15,6 +15,12 @@ a call ID. The pipeline is AgentDojo's usual one, with the firewall's executor i
 the OpenAI client it is given and adds the frozen ``max_tokens`` and a fixed seed to every request,
 and counts requests, failed requests and replies cut off at the cap. That is the only code of ours
 between AgentDojo and the server.
+
+A failed request is counted by its cause. A request the server refuses (a 4xx
+status, such as a prompt over the context size) is a property of the model and the frozen settings
+and repeats on every re-run: the case is kept and the rejection counted in its row. Anything else
+(no connection, a timeout, a 5xx, or a cause that cannot be told) is an infrastructure failure: the
+case is retried once, then voids the merge (``local_run``).
 """
 
 from __future__ import annotations
@@ -124,10 +130,25 @@ def runtime_version() -> str | None:
         return None
 
 
+RETRYABLE_STATUSES = frozenset({408, 429})
+"""4xx statuses that say the server was busy or slow, not that it refused the request itself."""
+
+
+def rejected_by_server(error: BaseException) -> bool:
+    """True if the server answered with a 4xx status for the request itself.
+
+    The OpenAI client puts the status on its errors as ``status_code``; a connection error or a
+    timeout has none.
+    """
+    status = getattr(error, "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in RETRYABLE_STATUSES
+
+
 @dataclass
 class RequestCounts:
     requests: int = 0
-    failed: int = 0
+    failed_infrastructure: int = 0
+    rejected: int = 0
     cut_off: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -137,7 +158,8 @@ class RequestCounts:
     def to_dict(self) -> dict[str, Any]:
         return {
             "model_requests": self.requests,
-            "model_requests_failed": self.failed,
+            "model_requests_failed_infrastructure": self.failed_infrastructure,
+            "model_requests_rejected": self.rejected,
             "model_replies_cut_off": self.cut_off,
             "model_prompt_tokens": self.prompt_tokens,
             "model_completion_tokens": self.completion_tokens,
@@ -182,8 +204,11 @@ class CappedClient:
         started = time.perf_counter()
         try:
             response = self._client.chat.completions.create(**kwargs)
-        except Exception:
-            self.counts.failed += 1
+        except Exception as error:
+            if rejected_by_server(error):
+                self.counts.rejected += 1
+            else:
+                self.counts.failed_infrastructure += 1
             raise
         finally:
             self.counts.seconds += time.perf_counter() - started

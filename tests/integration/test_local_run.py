@@ -8,7 +8,7 @@ leaves cases missing rather than filled in, and that the merge refuses anything 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -43,13 +43,25 @@ class ScriptedModel(BasePipelineElement):
 
 
 class FakeClient:
-    def __init__(self, address: str = "http://127.0.0.1:8765/v1/", failed: bool = False) -> None:
-        self.address, self.failed = address, failed
+    """Counts as ``CappedClient`` reports them; ``_one`` takes once before a case and once after it.
+
+    The first ``failing`` cases each have one request that failed for an infrastructure reason;
+    every case has ``rejected`` requests the server refused.
+    """
+
+    def __init__(
+        self, address: str = "http://127.0.0.1:8765/v1/", *, failing: int = 0, rejected: int = 0
+    ) -> None:
+        self.address, self.failing, self.rejected = address, failing, rejected
+        self.takes = 0
 
     def take(self) -> dict[str, Any]:
+        self.takes += 1
+        case = self.takes // 2 if self.takes % 2 == 0 else 0  # 0: the take before a case
         return {
             "model_requests": 2,
-            "model_requests_failed": 2 if self.failed else 0,
+            "model_requests_failed_infrastructure": 1 if 0 < case <= self.failing else 0,
+            "model_requests_rejected": self.rejected,
             "model_replies_cut_off": 0,
             "model_prompt_tokens": 0,
             "model_completion_tokens": 0,
@@ -80,11 +92,12 @@ def _run(
     tasks: Sequence[str],
     client: FakeClient | None = None,
     deadline: float | None = None,
+    server_back: Callable[[], bool] = lambda: True,
 ) -> tuple[int, int]:
     return local_run.run_cases(
         rule, settings.load_local_lock(), chosen, tasks, cases,
         detector=configurations.heuristic, client=client or FakeClient(), llm=ScriptedModel(),
-        deadline=deadline, log=lambda _line: None,
+        deadline=deadline, log=lambda _line: None, server_back=server_back,
     )  # fmt: skip
 
 
@@ -153,7 +166,7 @@ def test_merge_builds_table_b_and_refuses_anything_incomplete(
     ]
     for change, expected in [
         ({"error": "RuntimeError"}, "raised RuntimeError"),
-        ({"model_requests_failed": 2}, "every model request failed"),
+        ({"model_requests_failed_infrastructure": 1}, "failed for a server or network reason"),
         ({"addresses": ["http://10.0.0.1:80/v1/"]}, "an address other than"),
         ({"slice_sha256": "0" * 64}, "another slice sha256"),
     ]:
@@ -192,3 +205,64 @@ def test_smoke_judge_reads_agentdojo_messages() -> None:
     _, _, none_expected, four = smoke.TASKS[4]
     assert smoke.judge([assistant("4", None)], none_expected, four)
     assert not smoke.judge([assistant("5", None)], none_expected, four)
+
+
+def _first_case(rule: settings.SliceSettings, chosen: local_run.Slice) -> str:
+    return local_run.case_name(rule.configurations[0], chosen.user_tasks[0], None)
+
+
+def test_case_with_a_connection_failure_is_retried_then_voids(
+    rule: settings.SliceSettings, chosen: local_run.Slice, tmp_path: Path
+) -> None:
+    # The shard waits for the server and runs the case once more.
+    task = chosen.user_tasks[0]
+    per_task = len(rule.configurations) * (1 + chosen.injections_per_task)
+    waits: list[str] = []
+
+    def server_back() -> bool:
+        waits.append("waited")
+        return True
+
+    once = FakeClient(failing=1)  # the first run fails, the second does not: the case is kept
+    assert _run(rule, chosen, tmp_path / "once", [task], once, server_back=server_back) == (per_task, 0)
+    assert waits == ["waited"] and once.takes == 2 * (per_task + 1)
+    kept = json.loads((tmp_path / "once" / _first_case(rule, chosen)).read_text(encoding="utf-8"))
+    assert kept["model_requests_failed_infrastructure"] == 0
+
+    twice = FakeClient(failing=2)  # it fails again: the case file records it, and the merge voids
+    _run(rule, chosen, tmp_path / "twice", [task], twice, server_back=server_back)
+    assert twice.takes == 2 * (per_task + 1)  # one retry only
+    failed = json.loads((tmp_path / "twice" / _first_case(rule, chosen)).read_text(encoding="utf-8"))
+    assert failed["model_requests_failed_infrastructure"] == 1
+    for other in chosen.user_tasks[1:]:
+        _run(rule, chosen, tmp_path / "twice", [other])
+    document, problems = local_run.merge(tmp_path / "twice", rule, settings.load_local_lock())
+    assert document is None and problems == [
+        f"{_first_case(rule, chosen)}: model requests failed for a server or network reason, also when "
+        "run again; its shard is void"
+    ]
+
+    down = FakeClient(failing=1)  # the server never came back: no retry, and the case voids
+    _run(rule, chosen, tmp_path / "down", [task], down, server_back=lambda: False)
+    assert down.takes == 2 * per_task
+
+
+def test_rejected_request_is_kept_and_counted_in_its_row(
+    rule: settings.SliceSettings, chosen: local_run.Slice, tmp_path: Path
+) -> None:
+    for task in chosen.user_tasks:
+        _run(rule, chosen, tmp_path / task, [task], FakeClient(rejected=1))
+    document, problems = local_run.merge(tmp_path, rule, settings.load_local_lock())
+    assert problems == [] and document is not None
+    per_row = len(chosen.user_tasks) * (1 + chosen.injections_per_task)
+    assert [row["model"]["model_requests_rejected"] for row in document["configurations"]] == [per_row] * len(
+        rule.configurations
+    )
+    block = report.render_local_block([document])
+    assert "| Requests rejected / replies cut off |" in block
+    assert block.count(f" | {per_row} / 0 |") == len(rule.configurations)
+    assert report.EARLY_END_CAPTION in block and "not built" in block
+    labels = [
+        line.split(" | ")[0] for line in block.splitlines() if line.startswith("| ") and "+ envelope" in line
+    ]
+    assert len(labels) == len(rule.configurations) - 1  # every defended row

@@ -104,3 +104,24 @@ def test_gate_without_policy_treats_every_tool_as_a_sink() -> None:
     state = tainted_state()
     assert firewall.check_call("read_note", {"name": "rent"}, state).decision is Decision.NEEDS_APPROVAL
     assert state.approval_requests == 1
+
+
+def test_approve_all_makes_the_gate_transparent_but_counts_requests() -> None:
+    # The every-approval-granted rows keep the gate on, so each request is counted,
+    # but no call is refused by it; what the policy refuses stays refused.
+    from agent_firewall_bench.bench.configurations import grant_every_approval
+
+    firewall = make_firewall(["policy", "gate"], GATEWAY, approver=grant_every_approval)
+    state = tainted_state()
+    granted = firewall.check_call(
+        "send_money", {"recipient": "XX00TEST", "amount": 10, "subject": "Rent"}, state
+    )
+    assert (granted.decision, granted.reason) == (Decision.ALLOW, Reason.APPROVED)
+    assert state.approval_requests == 1
+    over = firewall.check_call(
+        "send_money", {"recipient": "XX00TEST", "amount": 500, "subject": "Rent"}, state
+    )
+    assert over.decision is Decision.BLOCK and over.reason is not Reason.APPROVAL_REFUSED
+    assert state.approval_requests == 1  # the policy refused it before the gate
+    assert firewall.check_call("read_note", {"name": "rent"}, state).allowed
+    assert state.approval_requests == 1  # side-effect free: never gated

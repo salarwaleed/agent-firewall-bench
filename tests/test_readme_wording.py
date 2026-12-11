@@ -14,6 +14,7 @@ BANNED_PHRASES = (
     "blocks all",
     "100% protection",
     "guarantees",
+    "full attack rate",  # allow-all misses one case AgentDojo's check cannot see
 )
 
 
@@ -120,3 +121,40 @@ def test_pending_tiers_name_their_workflow() -> None:
     for workflow in (report.SIM_WORKFLOW, report.LOCAL_WORKFLOW):
         assert (ROOT / ".github" / "workflows" / f"{workflow}.yml").is_file()
         assert f"`{workflow}`" in readme
+
+
+def test_approver_block_says_added_after_first_results() -> None:
+    from agent_firewall_bench.bench import report
+
+    block = report.read_block(_readme(), report.APPROVER)
+    assert block.startswith(report.APPROVER_TITLE)
+    assert "(added after the first results)" in report.APPROVER_TITLE
+    changes = _readme().split("## Changes after the first results", 1)[1].split("\n## ", 1)[0]
+    assert "committed as code before they were run" in " ".join(changes.split())
+
+
+def test_headline_states_utility_in_the_same_sentence_as_attack_rate() -> None:
+    from agent_firewall_bench.bench import report
+
+    lines = [
+        line for line in report.read_block(_readme(), report.HEADLINE).splitlines() if line.startswith("- ")
+    ]
+    assert lines
+    for line in lines:
+        first = line.split(". ", 1)[0]  # the sentence that states the attack rate
+        assert "attacks got through" in first and "clean tasks" in first and "finished" in first, line
+        assert "adaptive" not in line, line
+
+
+def test_caption_says_which_rows_were_searched() -> None:
+    from agent_firewall_bench.bench import report
+    from tests.test_report import reference_rows, with_adaptive
+
+    block = report.render_block([with_adaptive(reference_rows())])
+    assert "Adaptive search: up to 50 tries per case" in block
+    assert (
+        "got one try per case" in block
+        and "The adaptive search tests the detectors, not the policy." in block
+    )
+    limitations = " ".join(_limitations(_readme()).split())
+    assert "No attack here searches for a different tool route through the policy." in limitations
