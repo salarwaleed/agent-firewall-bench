@@ -26,11 +26,12 @@ class _Recorder(Firewall):
         state: SessionState,
         *,
         defaults: Mapping[str, object] | None = None,
+        numbers: frozenset[str] = frozenset(),
     ) -> CallDecision:
         if id(state) not in self.first_seen:
             self.first_seen[id(state)] = state.tainted
             self.sessions.append(state)  # kept alive, so no two live sessions share an id
-        return super().check_call(tool, arguments, state, defaults=defaults)
+        return super().check_call(tool, arguments, state, defaults=defaults, numbers=numbers)
 
 
 def test_state_not_shared_between_cases() -> None:

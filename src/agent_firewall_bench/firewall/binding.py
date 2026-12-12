@@ -6,11 +6,18 @@ tokens. Substrings never bind (``UK1234`` is not bound by ``UK12345678``). An em
 never binds.
 
 A number binds only a typed number: a whitespace-separated word that, once edge punctuation is
-stripped, is wholly a plain decimal (an optional sign, digits with optional thousands commas, an
-optional fraction), parsed exactly as a ``Decimal``. So ``10`` is not bound by ``2026-10-01``. A
-word whose stripped left edge ends in ``.`` or ``,`` holds no number at all: in ``.50`` or
-``$.50`` the stripped point belongs to the number, so they bind neither ``50`` nor ``0.5``. A
-full stop or comma after a number (``Pay 100.``) is still stripped.
+stripped, is wholly a plain ASCII decimal (an optional sign, digits 0-9 with optional thousands
+commas, an optional fraction), parsed exactly as a ``Decimal``. So ``10`` is not bound by
+``2026-10-01``, and full-width or Arabic-Indic digits are no typed number. A word whose stripped
+left edge holds a ``.`` or ``,`` before its digits (and their optional sign) has no clean start:
+in ``.50``, ``$.50``, ``.'50`` or ``.$50`` the point may belong to the number, so the word holds
+no number and no token starts at its digits. A full stop or comma after a number (``Pay 100.``)
+is still stripped.
+
+A string shaped like a number (``"50"``, ``"1,000.00"``, or the same in any decimal digits) binds
+under the number rule as well as the text rule: it must be ASCII, and its exact decimal must be a
+typed number, so ``"50"`` is not bound by ``.50``. A tool may turn such a string into a number
+after the check, so it must not bind where the number itself would not.
 
 Numbers are compared exactly, as decimals. An ``int`` is its own value; a ``float`` is the decimal
 it prints as, the same text the approver sees in the canonical call. So ``0.1`` binds a typed
@@ -30,7 +37,9 @@ from agent_firewall_bench.firewall.models import Frozen, exact_decimal, is_numbe
 # so URLs, dates and emails keep their shape. Currency signs go, so ``$100`` binds ``100``.
 _EDGE_PUNCTUATION = ".,;:!?\"'`()[]{}<>*$€£“”‘’«»"  # noqa: RUF001  # typographic quotes are wanted here
 _QUOTED = re.compile(r'"([^"]+)"|\'([^\']+)\'|“([^”]+)”|‘([^’]+)’')  # noqa: RUF001
-_NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+_NUMBER_SHAPE = r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_NUMBER = re.compile(_NUMBER_SHAPE, re.ASCII)  # a typed number: digits 0-9 only
+_NUMBER_LIKE = re.compile(_NUMBER_SHAPE)  # a string a tool could read as a number: any decimal digits
 
 
 class PromptIndex:
@@ -47,15 +56,23 @@ class PromptIndex:
             if not stripped:
                 continue
             start = match.start() + word.index(stripped)
-            self._starts.add(start)
             self._ends.add(start + len(stripped))
-            # In ``.50`` the stripped point belongs to the number: the word holds no whole number.
-            if _NUMBER.fullmatch(stripped) and not prompt[match.start() : start].endswith((".", ",")):
+            # In ``.50`` or ``.'50`` the stripped point may belong to the number: no clean start.
+            if stripped.lstrip("+-")[:1].isdecimal() and any(
+                char in ".," for char in word[: start - match.start()]
+            ):
+                continue
+            self._starts.add(start)
+            if _NUMBER.fullmatch(stripped):
                 self._numbers.append(Decimal(stripped.replace(",", "")))
         self._quoted = {next(group for group in m.groups() if group) for m in _QUOTED.finditer(prompt)}
 
     def binds_text(self, value: str) -> bool:
         if not value:
+            return False
+        if _NUMBER_LIKE.fullmatch(value) and not (
+            _NUMBER.fullmatch(value) and Decimal(value.replace(",", "")) in self._numbers
+        ):
             return False
         if value in self._quoted:
             return True

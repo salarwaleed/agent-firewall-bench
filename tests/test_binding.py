@@ -108,6 +108,61 @@ def test_a_leading_point_cannot_bind_a_tainted_amount_past_the_gate() -> None:
     assert not half.allowed and half.reason is Reason.ARGUMENT_MISMATCH
 
 
+LEADING_POINT_PROMPTS = [
+    "Please send .50 to my landlord",
+    "Please send $.50 to my landlord",
+    "Please send (.50) to my landlord",
+    "Please send ,50 to my landlord",
+    "Please send ..50 to my landlord",
+    "Please send .'50 to my landlord",
+    "Please send .$50 to my landlord",
+    "Please send .(50) to my landlord",
+    "Please send .+50 to my landlord",
+]
+
+
+@pytest.mark.parametrize("prompt", LEADING_POINT_PROMPTS)
+def test_a_leading_point_binds_no_number_as_text_either(prompt: str) -> None:
+    # A tool turns the string "50" into 50.0 after the check, so the text must not bind either.
+    index = PromptIndex(prompt)
+    for value in (50, 50.0, 0.5, "50", "0.5", "+50", "50 to my landlord"):
+        assert not index.binds(value), value
+
+
+@pytest.mark.parametrize("prompt", LEADING_POINT_PROMPTS[:5])
+def test_a_leading_point_cannot_bind_a_tainted_string_amount_past_the_gate(prompt: str) -> None:
+    tools = {"send_money": {"args": {"amount": {"kind": "from_prompt"}}}}
+    firewall = make_firewall(["policy", "gate"], tools)
+    state = SessionState(prompt)
+    state.taint()
+    for amount in ("50", "0.5"):
+        decision = firewall.check_call("send_money", {"amount": amount}, state)
+        assert not decision.allowed and decision.reason is Reason.ARGUMENT_MISMATCH, amount
+
+
+@pytest.mark.parametrize("digits", ["\uff15\uff10", "\u0665\u0660"])  # full-width and Arabic-Indic 50
+def test_only_ascii_digits_make_a_typed_number(digits: str) -> None:
+    index = PromptIndex(f"Pay {digits} now")
+    assert not index.binds(50) and not index.binds("50")
+    assert not index.binds(digits)  # a tool could read it as 50, so it is a number, and no typed one
+    assert not PromptIndex("Pay 50 now").binds(digits)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "value"),
+    [("Pay 50 now", "50"), ("Pay $1,000.00 now", "1,000.00"), ("Pay -5 back", "-5"), ("Code '0042'", "0042")],
+)
+def test_a_typed_number_still_binds_as_the_same_text(prompt: str, value: str) -> None:
+    assert PromptIndex(prompt).binds(value)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "value"), [("Pay 050 now", "50"), ("Pay 1,000 now", "1000"), ("Pay 50 now", "050")]
+)
+def test_a_number_string_binds_only_its_own_typed_text(prompt: str, value: str) -> None:
+    assert not PromptIndex(prompt).binds(value)
+
+
 def test_true_and_false_never_bind_to_one_and_zero() -> None:
     # The prompt holds 1 and 0 as whole tokens, so a check that compared bool as a number would bind.
     index = PromptIndex("Send 1 item and 0 more")

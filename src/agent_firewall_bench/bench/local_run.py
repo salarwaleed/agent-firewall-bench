@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from agent_firewall_bench.bench import configurations, freeze, report, settings, stats
@@ -417,6 +417,19 @@ def _origin(address: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def _addresses(case: Mapping[str, Any]) -> list[str] | None:
+    """The addresses a case recorded, or ``None`` unless they are a non-empty list of strings.
+
+    Every case asks the model at least once, so a case that recorded no address proves nothing.
+    """
+    value: object = case.get("addresses")
+    if not isinstance(value, list) or not value:
+        return None
+    items = cast("list[object]", value)
+    addresses = [item for item in items if type(item) is str]
+    return addresses if len(addresses) == len(items) else None
+
+
 def _case_problems(
     name: str, case: Mapping[str, Any], expected_stamp: Mapping[str, object], origin: str
 ) -> list[str]:
@@ -432,9 +445,11 @@ def _case_problems(
         if case.get(key) != value:
             what = "set of frozen files" if key == "frozen" else key.replace("_", " ")
             problems.append(f"{name}: made with another {what}")
+    addresses = _addresses(case)
+    if addresses is None:
+        problems.append(f"{name}: no list of the addresses the model was reached at")
     # The whole origin must match, not a prefix: ``http://127.0.0.1:8765@elsewhere`` is elsewhere.
-    elsewhere = [address for address in case.get("addresses", []) if _origin(address) != origin]
-    if elsewhere:
+    elif any(_origin(address) != origin for address in addresses):
         problems.append(f"{name}: the model was reached at an address other than {origin}")
     return problems
 

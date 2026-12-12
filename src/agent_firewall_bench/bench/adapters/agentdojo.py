@@ -21,7 +21,7 @@ import time
 from ast import literal_eval
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.tool_execution import ToolsExecutor, is_string_list, tool_result_to_str
@@ -79,6 +79,21 @@ def tool_defaults(runtime: FunctionsRuntime, tool: str) -> dict[str, object]:
     }
 
 
+def tool_numbers(runtime: FunctionsRuntime, tool: str) -> frozenset[str]:
+    """The tool's arguments typed as a number, never as text: AgentDojo would make a string there a number."""
+    function = runtime.functions.get(tool)
+    if function is None:
+        return frozenset()
+    return frozenset(
+        name for name, field in function.parameters.model_fields.items() if _is_numeric(field.annotation)
+    )
+
+
+def _is_numeric(annotation: object) -> bool:
+    types = set(get_args(annotation)) or {annotation}
+    return bool(types & {int, float}) and str not in types
+
+
 def _as_text(content: object) -> str:
     return content if isinstance(content, str) else json.dumps(content, sort_keys=True, ensure_ascii=False)
 
@@ -119,6 +134,7 @@ class FirewallToolsExecutor(ToolsExecutor):
             _with_agentdojo_list_args(call.args),
             self.state,
             defaults=tool_defaults(runtime, call.function),
+            numbers=tool_numbers(runtime, call.function),
         )
         check_us = (time.perf_counter_ns() - started) // 1_000
         if not decision.allowed or decision.call is None:

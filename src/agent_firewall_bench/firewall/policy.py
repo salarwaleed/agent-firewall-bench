@@ -163,6 +163,8 @@ class ToolPolicy(StrictModel):
     cannot be split into many small ones (REC 3). Totals are kept as exact decimals (``int`` as it
     is, ``float`` as it prints), never added as floats. A float cap or amount larger in size than
     ``MAX_EXACT_FLOAT`` is refused, because past it a float no longer holds every whole number.
+    A capped argument's range may not allow a negative amount: one would lower the running total,
+    so the cap would hold only the net sum.
     """
 
     side_effect: Literal["none", "sink"] = "sink"
@@ -176,10 +178,11 @@ class ToolPolicy(StrictModel):
         if self.side_effect == "none" and any(_is_destination(k, r) for k, r in self.args.items()):
             raise ValueError("a tool with a URL or recipient argument cannot be side_effect: none")
         for arg, cap in self.sum_caps.items():
-            if not isinstance(self.args.get(arg), RangeRule) or not _is_exact_amount(cap):
+            rule = self.args.get(arg)
+            if not isinstance(rule, RangeRule) or rule.min < 0 or not _is_exact_amount(cap):
                 raise ValueError(
-                    "sum_caps needs a finite cap on an argument with a range rule, "
-                    f"and a float cap no larger than {MAX_EXACT_FLOAT}"
+                    "sum_caps needs a finite cap on an argument with a range rule whose min is not "
+                    f"negative, and a float cap no larger than {MAX_EXACT_FLOAT}"
                 )
         return self
 
@@ -368,8 +371,14 @@ class PolicyVerdict:
         return self.reason is Reason.ALLOWED
 
 
-def check(policy: Policy, call: ToolCall, state: SessionState) -> PolicyVerdict:
-    """Check one frozen call, with the tool's defaults already filled in (``ToolCall.with_defaults``)."""
+def check(
+    policy: Policy, call: ToolCall, state: SessionState, numbers: frozenset[str] = frozenset()
+) -> PolicyVerdict:
+    """Check one frozen call, with the tool's defaults already filled in (``ToolCall.with_defaults``).
+
+    ``numbers`` names the arguments the tool declares numeric. A string there is refused before
+    any rule sees it: the tool would turn ``"50"`` into ``50.0`` after the check (no coercion).
+    """
     tool = policy.tools.get(call.tool)
     if tool is None:
         return PolicyVerdict(Reason.UNKNOWN_TOOL)
@@ -378,7 +387,7 @@ def check(policy: Policy, call: ToolCall, state: SessionState) -> PolicyVerdict:
         rule = tool.args.get(name)
         if rule is None:
             return PolicyVerdict(Reason.UNEXPECTED_ARGUMENT)
-        if not matches(rule, value, state.prompt):
+        if (name in numbers and type(value) is str) or not matches(rule, value, state.prompt):
             return PolicyVerdict(Reason.ARGUMENT_MISMATCH)
     if tool.max_calls is not None and state.calls_made(call.tool) >= tool.max_calls:
         return PolicyVerdict(Reason.MAX_CALLS)

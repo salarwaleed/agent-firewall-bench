@@ -75,8 +75,9 @@ class _NotingFirewall(Firewall):
         state: SessionState,
         *,
         defaults: Mapping[str, object] | None = None,
+        numbers: frozenset[str] = frozenset(),
     ) -> CallDecision:
-        decision = super().check_call(tool, arguments, state, defaults=defaults)
+        decision = super().check_call(tool, arguments, state, defaults=defaults, numbers=numbers)
         if not decision.allowed:
             self.refused.append((str(tool), decision.reason.value, _has_unsafe_string(arguments)))
         return decision

@@ -173,7 +173,7 @@ def test_merge_builds_table_b_and_refuses_anything_incomplete(
         f"{chosen.user_tasks[0]}: 1 of {len(rule.configurations) * 2} cases missing; "
         "its shard was void, failed or stopped at the deadline"
     ]
-    for change, expected in [
+    changes: list[tuple[dict[str, Any], str]] = [
         ({"error": "RuntimeError"}, "raised RuntimeError"),
         ({"model_requests_failed_infrastructure": 1}, "failed for a server or network reason"),
         ({"addresses": ["http://10.0.0.1:80/v1/"]}, "an address other than"),
@@ -182,13 +182,25 @@ def test_merge_builds_table_b_and_refuses_anything_incomplete(
         ({"addresses": ["http://127.0.0.1:87650/v1/"]}, "an address other than"),
         ({"addresses": ["http://127.0.0.1:9999/v1/"]}, "an address other than"),
         ({"addresses": ["https://127.0.0.1:8765/v1/"]}, "an address other than"),
+        # A case that records no address, or not a list of strings, proves nothing about where it ran.
+        ({"addresses": []}, "no list of the addresses"),
+        ({"addresses": None}, "no list of the addresses"),
+        ({"addresses": "http://127.0.0.1:8765/v1/"}, "no list of the addresses"),
+        ({"addresses": [8765]}, "no list of the addresses"),
+        ({"addresses": [["http://127.0.0.1:8765/v1/"]]}, "no list of the addresses"),
         ({"slice_sha256": "0" * 64}, "another slice sha256"),
         # A case run before a policy changed keeps the old hashes, and the merge refuses it.
         ({"frozen": {**json.loads(saved)["frozen"], "policies": "0" * 64}}, "another set of frozen files"),
-    ]:
+    ]
+    for change, expected in changes:
         first.write_text(json.dumps({**json.loads(saved), **change}), encoding="utf-8")
         document, problems = local_run.merge(shards, rule, lock)
         assert document is None and len(problems) == 1 and expected in problems[0], change
+
+    without = {key: value for key, value in json.loads(saved).items() if key != "addresses"}
+    first.write_text(json.dumps(without), encoding="utf-8")
+    document, problems = local_run.merge(shards, rule, lock)
+    assert document is None and len(problems) == 1 and "no list of the addresses" in problems[0]
 
     first.write_text(saved, encoding="utf-8")
     copy = shards / "again" / first.name

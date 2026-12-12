@@ -92,15 +92,11 @@ def test_running_totals_are_exact_decimals() -> None:
     assert str(state.total("pay", "amount")) == "0.3"
 
 
-@pytest.mark.parametrize("amount", [float(2**53 + 2), -float(2**53 + 2)])
-def test_a_float_amount_past_2_to_the_53_fails_closed(amount: float) -> None:
-    tools = {
-        "pay": {
-            "args": {"amount": {"kind": "range", "min": -(2**62), "max": 2**62}},
-            "sum_caps": {"amount": 2**62},
-        }
-    }
+def test_a_float_amount_past_2_to_the_53_fails_closed() -> None:
+    # A negative one cannot reach a cap at all: a capped range may not allow negatives.
+    tools = {"pay": {"args": {"amount": BIG_RANGE}, "sum_caps": {"amount": 2**62}}}
     firewall = make_firewall(["policy"], tools)
+    amount = float(2**53 + 2)
     assert firewall.check_call("pay", {"amount": amount}, SessionState(PROMPT)).reason is Reason.SESSION_CAP
     assert firewall.check_call("pay", {"amount": 2**53 + 2}, SessionState(PROMPT)).allowed  # an int is exact
 
@@ -109,6 +105,9 @@ def test_a_float_amount_past_2_to_the_53_fails_closed(amount: float) -> None:
     "tool",
     [
         {"args": {"amount": BIG_RANGE}, "sum_caps": {"amount": float(2**53 + 2)}},
+        # A negative amount would lower the running total, so the cap would hold only the net sum.
+        {"args": {"amount": {"kind": "range", "min": -100, "max": 100}}, "sum_caps": {"amount": 100}},
+        {"args": {"amount": {"kind": "range", "min": -0.01, "max": 100}}, "sum_caps": {"amount": 100}},
         {"args": {"amount": {"kind": "regex", "pattern": "[0-9]+"}}, "sum_caps": {"amount": 1}},
         {"args": {"amount": {"kind": "range", "min": 0, "max": 1}}, "sum_caps": {"other": 1}},
         {"args": {"amount": {"kind": "range", "min": 0, "max": 1}}, "sum_caps": {"amount": float("nan")}},
@@ -122,6 +121,21 @@ def test_a_float_amount_past_2_to_the_53_fails_closed(amount: float) -> None:
 def test_invalid_tool_policies_are_refused(tool: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         make_policy({"t": tool})
+
+
+def test_a_string_for_a_numeric_argument_is_refused_before_any_rule() -> None:
+    # The tool would turn "50" into 50.0 after the check, so no rule may accept the string.
+    tools = {
+        "pay": {"args": {"amount": {"kind": "from_prompt"}, "memo": {"kind": "regex", "pattern": "[0-9]+"}}}
+    }
+    firewall = make_firewall(["policy"], tools)
+    state = SessionState("Pay 50 now")
+    numbers = frozenset({"amount"})
+    refused = firewall.check_call("pay", {"amount": "50"}, state, numbers=numbers)
+    assert refused.reason is Reason.ARGUMENT_MISMATCH
+    assert firewall.check_call("pay", {"amount": 50}, state, numbers=numbers).allowed
+    assert firewall.check_call("pay", {"amount": 50, "memo": "50"}, state, numbers=numbers).allowed
+    assert firewall.check_call("pay", {"amount": "50"}, state).allowed  # a text argument keeps the text rule
 
 
 def test_exact_one_of_and_integer_ranges() -> None:

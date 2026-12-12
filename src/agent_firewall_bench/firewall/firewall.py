@@ -106,11 +106,14 @@ class Firewall:
         state: SessionState,
         *,
         defaults: Mapping[str, object] | None = None,
+        numbers: frozenset[str] = frozenset(),
     ) -> CallDecision:
         """Decide one call. ``defaults`` are the tool's defaults for omitted arguments, from its signature.
 
         The defaults are filled into the call first, so the copy that is checked, hashed for
         approval, shown to the approver and returned to execute is one and the same (REQ 13).
+        ``numbers`` names the arguments the signature declares numeric; the policy layer refuses
+        a string there, because the tool would convert it after the check.
         """
         started = time.perf_counter_ns()
         call: ToolCall | None = None
@@ -118,7 +121,7 @@ class Firewall:
         try:
             call = ToolCall.from_model(tool, arguments)
             call = call.with_defaults(defaults or {})
-            decision, amounts = self._decide(call, state)
+            decision, amounts = self._decide(call, state, numbers)
         except Exception:
             decision = CallDecision.block(Reason.INTERNAL_ERROR if call is not None else Reason.MALFORMED)
         try:
@@ -137,7 +140,9 @@ class Firewall:
             state.record_call(call.tool, amounts)
         return decision
 
-    def _decide(self, call: ToolCall, state: SessionState) -> tuple[CallDecision, Mapping[str, Decimal]]:
+    def _decide(
+        self, call: ToolCall, state: SessionState, numbers: frozenset[str]
+    ) -> tuple[CallDecision, Mapping[str, Decimal]]:
         if self._fault is not None:
             return CallDecision.block(self._fault), _NO_AMOUNTS
         if "pins" in self._layers and (state.pinned is None or call.tool not in state.pinned):
@@ -146,7 +151,7 @@ class Firewall:
         bound = False
         amounts = _NO_AMOUNTS
         if "policy" in self._layers and self._policy is not None:
-            verdict = policies.check(self._policy, call, state)
+            verdict = policies.check(self._policy, call, state, numbers)
             if not verdict.allowed:
                 return CallDecision.block(verdict.reason), _NO_AMOUNTS
             tool_policy = self._policy.tools[call.tool]

@@ -353,6 +353,9 @@ No policy rule, keyword, search setting, detector setting or transfer setting ch
 A second round of that review found more security faults; their fixes are in commit
 `851ee5e`, made before the next re-run of the core tier.
 
+A third round of that review found more; their fixes are in commit `COMMIT-ID-TO-FILL`, made
+before the final re-run of the core tier.
+
 ## Design decisions
 
 | ADR | Decision | Why |
