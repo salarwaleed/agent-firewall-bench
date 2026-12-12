@@ -14,7 +14,7 @@ files as they are now.
   `local-model.lock.json`), awaiting the calibration on the run machine and `freeze-2`.
 - Manual GitHub Actions workflows for the long runs: `results-sim` (classifier and transfer tiers)
   and `results-local` (Table B).
-- Changes after the first results (commit `697f03f`), with no frozen file and no existing row
+- Changes after the first results (commit `7c3c221`), with no frozen file and no existing row
   changed:
   1. the approval gate with every request granted, as two core-tier rows next to the frozen setting
      in which every request is refused, in a block of its own;
@@ -23,7 +23,7 @@ files as they are now.
   4. the note that rows with no text-reading layer got one adaptive try, and the headline without
      an adaptive figure for the gateway;
   5. the ‡ mark for intervals of zero width, a change to how two cells are shown, not to any number.
-  The granted-approval rows were committed as code (commit `735b3e6`) before they were run. The
+  The granted-approval rows were committed as code (commit `809523f`) before they were run. The
   classifier download now sends no token.
 - Before `freeze-2` and any Table B case: Table B's defended rows are labelled "+ envelope"; a
   model request that fails for a server or network reason re-runs its case once and then voids the
@@ -33,3 +33,8 @@ files as they are now.
   127.0.0.1; `afb scan-attack-text` checks every workflow artifact for attack text before upload,
   and the attack-text test also covers AgentDojo's injection-task goals; `docs/requirements.md`
   lists the requirements and where each is enforced; `.gitattributes` keeps line endings LF.
+- Before the first push, the local history was rewritten once to reword comments that pointed to
+  private working notes. Comment lines in the frozen files changed, so their content hashes changed,
+  and the hashes recorded in the results files were updated to match. No policy rule, keyword,
+  search setting or detector setting changed, and a full re-run of the core tier gave the same
+  results.

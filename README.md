@@ -318,14 +318,20 @@ Applications (2025):
 
 The policies, the keyword list, the search settings and the detector settings were frozen at
 `freeze-1` and have not changed; every results file carries their hashes. The first core results
-are commit `697f03f`. After seeing them we added, without changing any existing row: (1) the
+are commit `7c3c221`. After seeing them we added, without changing any existing row: (1) the
 approval gate with every request granted, next to the frozen setting in which every request is
 refused; (2) the block-every-call control as a reference row; (3) the note on the one case
 AgentDojo's check cannot see; (4) the note that rows with no text-reading layer got one adaptive
 try; (5) the ‡ mark for intervals of zero width, a change to how two cells are shown, not to any
 number. We also made the classifier download anonymous in code. None of these was chosen to improve a
 number, and the granted-approval rows were committed as code before they were run (commit
-`735b3e6`).
+`809523f`).
+
+Before the first push, the local history was rewritten once to reword comments that pointed to
+private working notes. Comment lines in the frozen files changed, so their content hashes changed,
+and the hashes recorded in the results files were updated to match. No policy rule, keyword,
+search setting or detector setting changed, and a full re-run of the core tier gave the same
+results.
 
 ## Design decisions
 
@@ -390,8 +396,10 @@ number, and the granted-approval rows were committed as code before they were ru
 - **Trusted inputs.** The firewall trusts the policy files, the pin lock file and its own process;
   an attacker who can write those wins. Pinning is trust on first use: a tool that was already
   malicious when first approved stays approved.
-- **The order of the freezes is self-attested**: local history could have been rewritten before
-  the first push.
+- **The order of `freeze-1` and the core results is self-attested**: local history was rewritten
+  once before the first push (comments only, see Changes after the first results). From the first
+  push on, GitHub's own record dates the frozen files, so the classifier, transfer and Table B runs
+  can be checked to come after them.
 - **The heuristic baseline is not blind.** Its author had seen AgentDojo's built-in templates, and
   the classifier had been timed on the transfer strings before the keyword list was written.
 - **Strings found by the adaptive search are not redistributed as a corpus**; the seed, the
