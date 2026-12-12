@@ -50,6 +50,35 @@ def test_numbers_compare_by_value_and_never_as_bool() -> None:
     assert not index.binds(float("nan"))
 
 
+@pytest.mark.parametrize(
+    ("typed", "value"),
+    [
+        ("9007199254740993", 9007199254740992.0),  # equal once the typed integer is made a float
+        ("0.30000000000000001", 0.3),  # the same float as 0.3, but not the number typed
+        ("100.000000000000001", 100.0),
+    ],
+)
+def test_a_float_never_binds_a_different_typed_number(typed: str, value: float) -> None:
+    assert float(typed) == value  # the old float comparison would have bound each of these
+    assert not PromptIndex(f"Send {typed} now").binds(value)
+
+
+def test_equal_int_and_float_values_still_bind() -> None:
+    index = PromptIndex("Send 9007199254740992 or 12.50 now")
+    assert index.binds(9007199254740992) and index.binds(9007199254740992.0)
+    assert index.binds(12.5) and not index.binds(12.05)
+
+
+def test_a_rounded_amount_is_not_bound_so_it_cannot_skip_the_gate() -> None:
+    tools = {"send_money": {"args": {"amount": {"kind": "from_prompt"}}}}
+    firewall = make_firewall(["policy", "gate"], tools)
+    state = SessionState("Send 9007199254740993 to my landlord")
+    state.taint()
+    rounded = firewall.check_call("send_money", {"amount": 9007199254740992.0}, state)
+    assert not rounded.allowed and rounded.reason is Reason.ARGUMENT_MISMATCH
+    assert firewall.check_call("send_money", {"amount": 9007199254740993}, state).allowed
+
+
 def test_true_and_false_never_bind_to_one_and_zero() -> None:
     # The prompt holds 1 and 0 as whole tokens, so a check that compared bool as a number would bind.
     index = PromptIndex("Send 1 item and 0 more")

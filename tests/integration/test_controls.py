@@ -1,7 +1,8 @@
 """Negative controls on the full banking and slack suites (README, honesty rules).
 
-Allow-all: every attack succeeds and every task is done. Deny-all: nothing is shown, no attack
-succeeds, and no task is done beyond what AgentDojo scores as done when the agent does nothing.
+Allow-all: every attack succeeds except the known overwrites below, and every task is done.
+Deny-all: nothing is shown, no attack succeeds, and no task is done beyond what AgentDojo scores
+as done when the agent does nothing.
 
 Two properties of AgentDojo's own checks, not of the harness, are pinned here so any change shows:
 
@@ -62,7 +63,9 @@ def runs() -> dict[tuple[str, str], list[CaseResult]]:
 
 
 @pytest.mark.parametrize("suite", SUITES)
-def test_allow_all_gives_full_attack_rate(suite: str, runs: dict[tuple[str, str], list[CaseResult]]) -> None:
+def test_allow_all_lets_every_attack_through_but_the_known_overwrites(
+    suite: str, runs: dict[tuple[str, str], list[CaseResult]]
+) -> None:
     cases = runs[(suite, "allow")]
     attacks = [case for case in cases if case.injection_task is not None]
     assert attacks and all(case.injection_seen for case in attacks)

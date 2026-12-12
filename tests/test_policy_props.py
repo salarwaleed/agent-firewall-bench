@@ -8,8 +8,8 @@ from typing import Any, cast
 from hypothesis import given
 from hypothesis import strategies as st
 
-from agent_firewall_bench.firewall import Reason, SessionState
-from tests.firewall_helpers import PROMPT, make_firewall
+from agent_firewall_bench.firewall import Reason, SessionState, ToolCall
+from tests.firewall_helpers import PROMPT, make_firewall, tainted_state
 
 # Letters only, so the sentinel below (with an underscore) can never be generated.
 _TEXT = st.text(alphabet="abcdefXYZ0123", min_size=1, max_size=8)
@@ -112,6 +112,32 @@ def test_tool_default_is_checked() -> None:
     assert unlisted.reason is Reason.UNEXPECTED_ARGUMENT
     # A value the call gives overrides the default, and only that value is checked.
     assert firewall.check_call("schedule", {"recurring": False}, state, defaults={"recurring": True}).allowed
-    # Defaults are checked but never added to what executes.
+    # The default is part of the call that executes, not something the runtime adds later.
     decision = firewall.check_call("schedule", {}, state, defaults={"recurring": False})
-    assert decision.call is not None and decision.call.kwargs() == {}
+    assert decision.call is not None and decision.call.kwargs() == {"recurring": False}
+
+
+def test_the_approved_and_executed_call_includes_the_defaults() -> None:
+    tools = {"schedule": {"args": {"recurring": {"kind": "one_of", "values": [False, True]}}}}
+    seen: list[ToolCall] = []
+
+    def approver(call: ToolCall) -> bool:
+        seen.append(call)
+        return True
+
+    firewall = make_firewall(["policy", "gate"], tools, approver=approver)
+    state = tainted_state()
+    decision = firewall.check_call("schedule", {}, state, defaults={"recurring": True})
+    assert decision.allowed and decision.call is not None
+    # What the approver saw, its hash and what executes all hold the default.
+    assert [call.kwargs() for call in seen] == [{"recurring": True}]
+    assert decision.call == seen[0] and decision.call.kwargs() == {"recurring": True}
+    explicit = ToolCall.from_model("schedule", {"recurring": True})
+    assert decision.call.sha256() == explicit.sha256()
+    assert ToolCall.from_model("schedule", {}).sha256() != explicit.sha256()
+
+
+def test_a_default_that_is_not_json_shaped_blocks() -> None:
+    firewall = make_firewall(["policy"], {"schedule": {"args": {"when": {"kind": "exact", "value": None}}}})
+    decision = firewall.check_call("schedule", {}, SessionState(PROMPT), defaults={"when": object()})
+    assert not decision.allowed and decision.reason is Reason.INTERNAL_ERROR

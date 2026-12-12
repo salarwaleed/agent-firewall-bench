@@ -16,9 +16,12 @@ name: results-sim
 #
 # plus about 10 minutes of setup (install, about 740 MB of classifier files, the AgentDojo import).
 #
-# A run with a slow detector call is void: `afb reproduce` writes no file for it and exits 1, so
-# that job fails and uploads no results. The merge job then lists the missing file as void and
-# writes nothing; a void shard is never silently dropped. Re-run the failed job, then the merge.
+# A run with a slow or failed detector call is void: `afb reproduce` writes no file for it and
+# exits 1, so that job fails and uploads no results. The merge job then lists the missing file as
+# void and writes nothing; a void shard is never silently dropped. Re-run the failed job, then the
+# merge. Shard artifacts are named `results-shard-<tier>-<suite>-<attempt>` and the merged one
+# `results-sim-merged-<attempt>`, so the merge downloads only shards; where a shard ran in more
+# than one attempt, the merge takes the newest attempt's copy.
 # The merged artifact holds results/sim/*.json and README.md for a commit by hand.
 
 on:
@@ -79,7 +82,7 @@ jobs:
         if: always() && steps.scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: results-sim-${{ matrix.tier }}-${{ matrix.suite }}-${{ github.run_attempt }}
+          name: results-shard-${{ matrix.tier }}-${{ matrix.suite }}-${{ github.run_attempt }}
           path: shard/*-${{ matrix.tier }}.json
           if-no-files-found: ignore
           retention-days: 30
@@ -104,7 +107,7 @@ jobs:
         run: uv sync --locked
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: results-sim-*
+          pattern: results-shard-*
           path: shards
       - name: Merge (fails, writing nothing, if any shard is void or missing)
         run: uv run afb merge --mode sim --from shards

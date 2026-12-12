@@ -3,8 +3,14 @@
 Benchmark runs show the same benign tool results again and again, so each distinct chunk is
 scored once: in memory, and in an append-only file under the git-ignored ``.afb-cache/`` so a
 later run starts warm. The file is named after the model and revision, so another model never
-reads it. Only finite scores in [0, 1] are kept; a raise, a timeout or an odd score is never
-cached, so the firewall's fail-closed rule still sees it next time.
+reads it. Only finite scores in [0, 1] are kept; a raise or an odd score is never cached, so the
+firewall's fail-closed rule still sees it next time.
+
+The cache sits inside the firewall's timed call and cannot see the firewall give up. So it times
+the call itself: a score that took ``max_seconds`` or longer, the firewall's timeout, is returned
+but not kept, and a later call scores the chunk again. The thread of a call the firewall gave up
+on still runs to the end (Python cannot stop it); a run with such a call is void anyway
+(``bench.detector_watch``).
 
 The cache file is trusted like the lock file: whoever can write it can change scores.
 """
@@ -15,6 +21,7 @@ import hashlib
 import json
 import math
 import threading
+import time
 from pathlib import Path
 from typing import cast
 
@@ -30,9 +37,12 @@ def _valid(score: object) -> bool:
 
 
 class CachedDetector:
-    def __init__(self, inner: Detector, path: Path | None = None) -> None:
+    def __init__(
+        self, inner: Detector, path: Path | None = None, *, max_seconds: float | None = None
+    ) -> None:
         self.inner = inner
         self._path = path
+        self._max_ns = None if max_seconds is None else int(max_seconds * 1e9)
         self._lock = threading.Lock()
         self._scores: dict[str, float] = {}
         self.hits = 0
@@ -59,8 +69,10 @@ class CachedDetector:
                 self.hits += 1
                 return cached
             self.misses += 1
+        started = time.perf_counter_ns()
         score = self.inner.score(text)
-        if _valid(score):
+        late = self._max_ns is not None and time.perf_counter_ns() - started >= self._max_ns
+        if _valid(score) and not late:
             with self._lock:
                 if key not in self._scores:
                     self._scores[key] = score

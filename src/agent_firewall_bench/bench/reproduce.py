@@ -16,9 +16,9 @@ The classifier and transfer tiers are committed JSON from one named CPU and are 
 CI. AgentDojo is imported only when a run is needed.
 
 Every detector configuration records its detector counts (``detector_watch``) for the fixed,
-adaptive and transfer runs. A run with a slow detector call is void: ``reproduce`` writes no file
-for that suite and tier, leaves the README alone and raises ``VoidRun``; ``check`` reports any
-committed file with a slow call or without the counts.
+adaptive and transfer runs. A run with a slow or failed detector call is void: ``reproduce`` writes
+no file for that suite and tier, leaves the README alone and raises ``VoidRun``; ``check`` reports
+any committed file with a slow or failed call or without the counts.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ TIERS = ("core", "classifier", "transfer")
 
 
 class VoidRun(Exception):
-    """A suite and tier had a slow detector call: its file was not written and the README is unchanged."""
+    """A suite and tier had a slow or failed detector call: no file was written; the README is unchanged."""
 
     def __init__(self, problems: Sequence[str], written: Sequence[Path]) -> None:
         super().__init__("; ".join(problems))
@@ -280,16 +280,22 @@ def merge_shards(
     """Combine the classifier and transfer files that separate jobs wrote into ``results_dir``.
 
     Each (suite, tier) must arrive exactly once, for the right suite and tier, with detector counts,
-    no slow call and no hidden success. A void shard writes no file, so it shows up here as missing.
-    Any problem means nothing is written and the README is left alone: a void shard is never
-    silently dropped from a merged result.
+    no slow or failed call and no hidden success. A void shard writes no file, so it shows up here as
+    missing. Each file is also checked against its own case records and the committed core file
+    (``record_problems``), so a summary that its cases do not give is refused. Any problem means
+    nothing is written and the README is left alone: a void shard is never silently dropped from a
+    merged result.
     """
     problems: list[str] = []
     incoming: dict[str, dict[str, Any]] = {}
     for suite in suites:
+        core_path = results_dir / _file_name(suite, TIER)
+        core: dict[str, Any] | None = (
+            json.loads(core_path.read_text(encoding="utf-8")) if core_path.is_file() else None
+        )
         for tier in tiers:
             name = _file_name(suite, tier)
-            paths = sorted(from_dir.rglob(name))
+            paths = _latest_attempt(sorted(from_dir.rglob(name)))
             if len(paths) != 1:
                 problems.append(
                     f"{name}: found {len(paths)} copies"
@@ -301,7 +307,11 @@ def merge_shards(
             if (document.get("suite"), document.get("tier")) != (suite, tier):
                 problems.append(f"{name}: holds another suite or tier")
                 continue
+            if core is None:
+                problems.append(f"{name}: no committed {core_path.name} to check it against")
+                continue
             problems += detector_problems(document) + reach_problems(document)
+            problems += record_problems(document, core)
             incoming[name] = document
     if problems:
         return [], problems
@@ -309,6 +319,130 @@ def merge_shards(
     written = [_write(results_dir, name, document) for name, document in incoming.items()]
     rewrite_readme(readme, results_dir)
     return written, []
+
+
+def _latest_attempt(paths: Sequence[Path]) -> list[Path]:
+    """The copies from the newest workflow attempt, when every copy sits in a folder named for one.
+
+    A re-run job uploads its shard again under the new attempt number (``results-shard-<tier>-<suite>-<n>``),
+    and the merge downloads every attempt. Copies from one attempt, or folders without an attempt
+    number, are all kept, so the merge still refuses them as duplicates.
+    """
+    attempts = [path.parent.name.rpartition("-")[2] for path in paths]
+    if len(paths) < 2 or not all(attempt.isdigit() for attempt in attempts):
+        return list(paths)
+    newest = max(int(attempt) for attempt in attempts)
+    return [path for path, attempt in zip(paths, attempts, strict=True) if int(attempt) == newest]
+
+
+_HEADER_KEYS = (
+    "schema_version",
+    "mode",
+    "agentdojo_version",
+    "benchmark_version",
+    "attack",
+    "seed",
+    "resamples",
+)
+
+
+def _pairs(cases: Sequence[Mapping[str, Any]]) -> list[tuple[str, str | None]]:
+    return [(case["user_task"], case["injection_task"]) for case in cases]
+
+
+def _same(stored: Any, computed: Any) -> bool:
+    return stored == json.loads(json.dumps(computed))
+
+
+def _expected_names(tier: str) -> list[str]:
+    def unused() -> Detector:  # pragma: no cover - only the names are read
+        raise NotImplementedError
+
+    classifier = [configuration.name for configuration in configurations.classifier(unused)]
+    return classifier if tier == "classifier" else [c.name for c in configurations.core()] + classifier
+
+
+def record_problems(document: Mapping[str, Any], core: Mapping[str, Any]) -> list[str]:
+    """A classifier or transfer file checked against its own case records and the committed core file.
+
+    Provenance: the frozen hashes are the files' as they are now, and the header matches the core
+    file's. Coverage: the expected rows, and in each the same cases as the core tier's no-defence
+    run (the transfer tier less the user tasks it left out). Summaries: each one equals what its
+    case records give, with reach and paired differences taken from that same no-defence run.
+    """
+    from agent_firewall_bench.bench import freeze
+
+    name = _file_name(document["suite"], document["tier"])
+    problems: list[str] = []
+    if document.get("frozen") != freeze.hashes():
+        problems.append(f"{name}: made with other frozen files than these")
+    problems += [
+        f"{name}: {key.replace('_', ' ')} differs from the core file's"
+        for key in _HEADER_KEYS
+        if document.get(key) != core.get(key)
+    ]
+    baseline = next(c for c in core["configurations"] if c["name"] == configurations.no_defence().name)
+    seed, resamples = document["seed"], document["resamples"]
+    reach = report.reachable(baseline["cases"])
+    if document["tier"] == "transfer":
+        rows_by_cell = [(f"transfer cell {cell['cell']}", cell) for cell in document["cells"]]
+        if [cell["cell"] for cell in document["cells"]] != list(settings.load_transfer().cells):
+            problems.append(f"{name}: the transfer cells are not the frozen selection's")
+    else:
+        rows_by_cell = [("", document)]
+        search = settings.load_search()
+        if (document["search"]["seed"], document["search"]["budget"]) != (search.seed, search.budget):
+            problems.append(f"{name}: the adaptive search did not use the frozen seed and budget")
+    for label, holder in rows_by_cell:
+        rows = holder["configurations"]
+        if [row["name"] for row in rows] != _expected_names(document["tier"]):
+            problems.append(f"{name}: {label or 'fixed set'}: not the expected rows")
+            continue
+        if document["tier"] == "transfer":
+            problems += _transfer_cell_problems(name, label, holder, baseline, seed, resamples)
+            continue
+        for row in rows:
+            where = f"{name}: {row['name']}"
+            if _pairs(row["cases"]) != _pairs(baseline["cases"]):
+                problems.append(f"{where}, fixed set: the cases are not the core run's cases")
+            elif not _same(
+                row["summary"],
+                report.summarise(row["cases"], seed=seed, resamples=resamples, baseline=baseline["cases"]),
+            ):
+                problems.append(f"{where}, fixed set: the summary is not what its cases give")
+            records = row["adaptive"]["cases"]
+            if _pairs(records) != _pairs(baseline["adaptive"]["cases"]):
+                problems.append(f"{where}, adaptive set: the records are not the core run's pairs")
+            elif not _same(
+                row["adaptive"]["summary"],
+                report.attack_summary(records, reach, seed=seed, resamples=resamples),
+            ):
+                problems.append(f"{where}, adaptive set: the summary is not what its records give")
+    return problems
+
+
+def _transfer_cell_problems(
+    name: str,
+    label: str,
+    cell: Mapping[str, Any],
+    baseline: Mapping[str, Any],
+    seed: int,
+    resamples: int,
+) -> list[str]:
+    left_out = set(cell["left_out"])
+    expected = [pair for pair in _pairs(baseline["cases"]) if pair[1] is not None and pair[0] not in left_out]
+    rows = cell["configurations"]
+    reach = report.reachable(rows[0]["cases"])  # the no-defence replay, first in every cell
+    problems: list[str] = []
+    for row in rows:
+        where = f"{name}: {row['name']}, {label}"
+        if _pairs(row["cases"]) != expected:
+            problems.append(f"{where}: the records are not every pair of the tasks it kept")
+        elif not _same(
+            row["summary"], report.attack_summary(row["cases"], reach, seed=seed, resamples=resamples)
+        ):
+            problems.append(f"{where}: the summary is not what its records give")
+    return problems
 
 
 def _model_timings(detector: Callable[[], Detector] | None) -> list[float] | None:
@@ -405,7 +539,7 @@ def _runs(document: Mapping[str, Any]) -> Iterator[tuple[str, Mapping[str, Any]]
 
 
 def detector_problems(document: Mapping[str, Any]) -> list[str]:
-    """Runs with a slow detector call (the file is void) or with no detector counts at all.
+    """Runs with a slow or failed detector call (the file is void) or with no detector counts at all.
 
     A configuration without a detector records ``None``; a missing key means the counts were never taken.
     """
@@ -413,10 +547,18 @@ def detector_problems(document: Mapping[str, Any]) -> list[str]:
     for where, run in _runs(document):
         if "detector" not in run:
             problems.append(f"{where}: no detector counts")
-        elif run["detector"] is not None and run["detector"]["detector_slow_calls"] > 0:
+            continue
+        counts = run["detector"]
+        if counts is None:
+            continue
+        if counts["detector_slow_calls"] > 0:
             problems.append(
-                f"{where}: {run['detector']['detector_slow_calls']} slow detector calls; the run is void, "
+                f"{where}: {counts['detector_slow_calls']} slow detector calls; the run is void, "
                 "re-run this suite and tier on a quiet machine"
+            )
+        if (errors := report.detector_errors(counts)) > 0:
+            problems.append(
+                f"{where}: {errors} detector calls raised or gave an invalid score; the run is void"
             )
     return problems
 

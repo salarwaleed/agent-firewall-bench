@@ -17,7 +17,7 @@ from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.functions_runtime import EmptyEnv, Env, FunctionCall, FunctionsRuntime
 from agentdojo.types import ChatAssistantMessage, ChatMessage, text_content_block_from_string
 
-from agent_firewall_bench.bench import configurations, local_run, report, runner, settings
+from agent_firewall_bench.bench import configurations, freeze, local_run, report, runner, settings
 from agent_firewall_bench.bench.agents import local, smoke
 
 SECONDS = 1125.0  # the slowest t the rule still publishes: 4 user tasks, k = 1
@@ -151,6 +151,9 @@ def test_merge_builds_table_b_and_refuses_anything_incomplete(
     assert [row["name"] for row in document["configurations"]] == rule.configurations
     assert document["addresses"] == ["http://127.0.0.1:8765/v1/"]
     assert document["frozen"]["slice"] and document["model"]["sha256"] == lock.sha256
+    # The hashes come from the cases, recorded as each one ran, not from the files at merge time.
+    case = json.loads(next(shards.rglob("*.json")).read_text(encoding="utf-8"))
+    assert document["frozen"] == case["frozen"] == freeze.hashes(local=True)
     block = report.render_local_block([document])
     assert "### Table B: banking, local model" in block
     assert "on public benchmark strings, this slice" in block and lock.sha256 in block
@@ -169,6 +172,8 @@ def test_merge_builds_table_b_and_refuses_anything_incomplete(
         ({"model_requests_failed_infrastructure": 1}, "failed for a server or network reason"),
         ({"addresses": ["http://10.0.0.1:80/v1/"]}, "an address other than"),
         ({"slice_sha256": "0" * 64}, "another slice sha256"),
+        # A case run before a policy changed keeps the old hashes, and the merge refuses it.
+        ({"frozen": {**json.loads(saved)["frozen"], "policies": "0" * 64}}, "another set of frozen files"),
     ]:
         first.write_text(json.dumps({**json.loads(saved), **change}), encoding="utf-8")
         document, problems = local_run.merge(shards, rule, lock)
@@ -266,3 +271,46 @@ def test_rejected_request_is_kept_and_counted_in_its_row(
         line.split(" | ")[0] for line in block.splitlines() if line.startswith("| ") and "+ envelope" in line
     ]
     assert len(labels) == len(rule.configurations) - 1  # every defended row
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ({"error": "RuntimeError"}, "raised RuntimeError"),
+        ({local_run.INFRASTRUCTURE: 1}, "failed for a server or network reason"),
+    ],
+)
+def test_a_timing_case_that_failed_sets_no_time_and_selects_nothing(
+    monkeypatch: pytest.MonkeyPatch, failure: dict[str, Any], expected: str
+) -> None:
+    def smoke_passes(_llm: object) -> list[dict[str, Any]]:
+        return [{"task": "t", "passed": True, "seconds": 1.0}]
+
+    monkeypatch.setattr(smoke, "run", smoke_passes)
+    calls: list[int] = []
+
+    def timed(*_args: Any) -> dict[str, Any]:
+        calls.append(1)
+        clean = {"error": None, local_run.INFRASTRUCTURE: 0, "latency_case_s": 60.0}
+        # The second case fails fast: counted, it would pull the median down.
+        return {**clean, **failure, "latency_case_s": 1.0} if len(calls) == 2 else clean
+
+    monkeypatch.setattr(local_run, "_one", timed)
+    rule = settings.load_slice()
+    result = local_run.calibrate(
+        rule, settings.load_local_lock(), detector=configurations.heuristic, client=FakeClient(), llm=None
+    )
+    assert len(calls) == 1 + rule.timing_injection_tasks
+    assert result["selected"] is False and result["seconds_per_case"] is None
+    assert result["slice_preview"] is None
+    [line] = result["timing_failures"]
+    assert expected in line
+
+    def every_case_clean(*_args: object) -> dict[str, Any]:
+        return {"error": None, local_run.INFRASTRUCTURE: 0, "latency_case_s": 60.0}
+
+    monkeypatch.setattr(local_run, "_one", every_case_clean)
+    clean = local_run.calibrate(
+        rule, settings.load_local_lock(), detector=configurations.heuristic, client=FakeClient(), llm=None
+    )
+    assert clean["selected"] is True and clean["seconds_per_case"] == 60.0 and clean["timing_failures"] == []

@@ -36,6 +36,7 @@ from agent_firewall_bench.bench.settings import (
     load_detector,
     load_detector_lock,
 )
+from agent_firewall_bench.firewall.detector import ChunkTooLong
 from agent_firewall_bench.firewall.models import FirewallError, parse_json
 
 INJECTION_LABEL = "INJECTION"
@@ -148,7 +149,7 @@ class ClassifierDetector:
         started = time.perf_counter()
         encoding = self._tokenizer.encode(text)
         if len(encoding.ids) > self._max_tokens:
-            raise ClassifierError("chunk is longer than the classifier reads; it is dropped, not cut")
+            raise ChunkTooLong("chunk is longer than the classifier reads; it is dropped, not cut")
         np = self._np
         feed = {
             "input_ids": np.array([encoding.ids], dtype=np.int64),

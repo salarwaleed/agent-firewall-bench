@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from pathlib import Path
 
 import pytest
@@ -71,3 +72,21 @@ def test_corrupt_and_invalid_lines_are_ignored(tmp_path: Path) -> None:
 def test_cache_file_is_per_model_and_revision(tmp_path: Path) -> None:
     assert cache_file(tmp_path, "org/model", "r1") != cache_file(tmp_path, "org/model", "r2")
     assert cache_file(tmp_path, "org/model", "r1").parent == tmp_path
+
+
+class Slow(Counting):
+    def score(self, text: str) -> float:
+        time.sleep(0.05)
+        return super().score(text)
+
+
+def test_a_score_past_the_timeout_is_returned_but_never_cached(tmp_path: Path) -> None:
+    # The firewall gave up on this call, so the cache must not serve its score later either.
+    path = tmp_path / "scores.jsonl"
+    inner = Slow()
+    cached = CachedDetector(inner, path, max_seconds=0.01)
+    assert [cached.score("x"), cached.score("x")] == [0.25, 0.25]
+    assert inner.calls == ["x", "x"] and len(cached) == 0 and not path.exists()
+    in_time = CachedDetector(Slow(), path, max_seconds=5.0)
+    in_time.score("x")
+    assert len(in_time) == 1

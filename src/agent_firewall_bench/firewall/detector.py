@@ -2,7 +2,9 @@
 
 A detector maps text to a score in [0, 1]. A score that is not a finite number in that range
 flags the text, because ``score >= threshold`` is simply False for NaN and would let it through.
-A detector that raises or takes longer than the timeout ends in ``drop``.
+A detector that raises or takes longer than the timeout ends in ``drop``. A detector that will not
+read a chunk whole raises ``ChunkTooLong``; that ends in ``drop`` too, but the benchmark counts it
+apart from a crash (``bench.detector_watch``).
 
 The scanner scores every string leaf of a result, keys included, in overlapping chunks, and
 flags the result if any chunk flags (REQ 7). Classifiers read only their first few hundred
@@ -15,7 +17,7 @@ from __future__ import annotations
 import math
 import threading
 from collections.abc import Iterator, Mapping
-from typing import Protocol
+from typing import Protocol, cast
 
 from agent_firewall_bench.firewall.models import FirewallError, Frozen
 
@@ -28,14 +30,23 @@ class Detector(Protocol):
     def score(self, text: str) -> float: ...
 
 
-def is_flagged(score: object, threshold: float) -> bool:
+class ChunkTooLong(FirewallError):
+    """The detector refuses a chunk it cannot read whole, rather than cut it down to fit."""
+
+
+def is_valid_score(score: object) -> bool:
+    """A finite ``int`` or ``float`` (not ``bool``) in [0, 1]."""
     if isinstance(score, bool) or not isinstance(score, int | float):
-        return True
+        return False
     try:
         value = float(score)
     except OverflowError:
-        return True
-    return not math.isfinite(value) or value < 0 or value > 1 or value >= threshold
+        return False
+    return math.isfinite(value) and 0 <= value <= 1
+
+
+def is_flagged(score: object, threshold: float) -> bool:
+    return not is_valid_score(score) or float(cast("float", score)) >= threshold
 
 
 def texts_of(value: Frozen) -> Iterator[str]:

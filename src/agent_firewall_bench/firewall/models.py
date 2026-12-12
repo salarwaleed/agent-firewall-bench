@@ -145,7 +145,8 @@ def parse_arguments(raw: str) -> object:
 
 @dataclass(frozen=True)
 class ToolCall:
-    """A frozen tool call. The adapter executes ``kwargs()`` of the copy ``check_call`` returned."""
+    """A frozen tool call. The adapter executes ``kwargs()`` of the copy ``check_call`` returned,
+    which holds the tool's defaults too (``with_defaults``)."""
 
     tool: str
     args: Mapping[str, Frozen]
@@ -159,10 +160,30 @@ class ToolCall:
         frozen = freeze(arguments)
         if not isinstance(frozen, Mapping):
             raise FirewallError("arguments are not a mapping")
-        call = cls(tool, frozen)
+        return cls._sized(tool, frozen)
+
+    @classmethod
+    def _sized(cls, tool: str, args: Mapping[str, Frozen]) -> ToolCall:
+        call = cls(tool, args)
         if len(call.canonical()) > MAX_ARGS_CHARS:
             raise FirewallError("arguments too large")
         return call
+
+    def with_defaults(self, defaults: Mapping[str, object]) -> ToolCall:
+        """The call with the tool's own default filled in for every argument it left out.
+
+        The firewall checks, hashes, shows the approver and executes this complete call, so a
+        default is part of what was checked and approved, not something the runtime adds later.
+        """
+        if not defaults:
+            return self
+        args: dict[str, Frozen] = {}
+        for name, value in defaults.items():
+            if type(name) is not str:
+                raise FirewallError("default name is not a string")
+            args[name] = freeze(value)
+        args.update(self.args)
+        return self._sized(self.tool, MappingProxyType(args))
 
     def kwargs(self) -> dict[str, Thawed]:
         return {key: thaw(value) for key, value in self.args.items()}

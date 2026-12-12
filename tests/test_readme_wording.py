@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,8 +39,16 @@ QUALIFIER = "a lower bound on what a hijacked agent can achieve, not an upper bo
 
 
 def unqualified_worst_case(text: str) -> bool:
-    folded = " ".join(text.split()).lower()
-    return ("worst-case" in folded or "worst case" in folded) and QUALIFIER not in folded
+    """True if any paragraph says "worst case" without the qualifier in that same paragraph.
+
+    Checked per paragraph, not per file, so one qualified sentence cannot cover a bare claim
+    elsewhere in the same document.
+    """
+    for paragraph in re.split(r"\n\s*\n", text):
+        folded = " ".join(paragraph.split()).lower()
+        if ("worst-case" in folded or "worst case" in folded) and QUALIFIER not in folded:
+            return True
+    return False
 
 
 def test_no_unqualified_worst_case() -> None:
@@ -51,6 +60,10 @@ def test_no_unqualified_worst_case() -> None:
     assert hits == []
     assert unqualified_worst_case("The simulated number is a worst-case bound.")
     assert not unqualified_worst_case("Not a worst case: " + QUALIFIER + ".")
+    # A qualified paragraph elsewhere in the file does not excuse a bare claim.
+    mixed = "Not a worst case: " + QUALIFIER + ".\n\nThe table is the worst case."
+    assert unqualified_worst_case(mixed)
+    assert not unqualified_worst_case("Not a worst\ncase: " + QUALIFIER.replace(" ", "\n", 3) + ".")
 
 
 def test_table_a_caption_words() -> None:

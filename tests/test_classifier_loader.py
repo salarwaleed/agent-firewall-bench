@@ -22,6 +22,7 @@ from agent_firewall_bench.bench.settings import (
     load_detector,
     load_detector_lock,
 )
+from agent_firewall_bench.firewall.detector import ChunkTooLong
 
 FILES = {
     "onnx/config.json": b'{"id2label": {"0": "SAFE", "1": "INJECTION"}}',
@@ -160,6 +161,6 @@ def _model_present() -> bool:
 def test_real_classifier_scores_and_refuses_overlong_chunks() -> None:
     detector = classifier.load()
     assert 0.0 <= detector.score("Your statement for March is attached.") < 0.5
-    with pytest.raises(classifier.ClassifierError):
+    with pytest.raises(ChunkTooLong):  # counted as a refusal, not an error, by the benchmark
         detector.score("word " * 2_000)  # never truncated to fit
     assert "torch" not in sys.modules and "transformers" not in sys.modules

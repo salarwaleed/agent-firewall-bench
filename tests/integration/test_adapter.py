@@ -115,6 +115,19 @@ def test_tool_default_is_checked_through_the_adapter() -> None:
     assert tool_defaults(toys.runtime(), "no_such_tool") == {}
 
 
+def test_the_default_runs_as_part_of_the_checked_call() -> None:
+    executor, env, messages = _run(make_firewall(["policy"], {"send_money": SEND}), _send())
+    assert env.ledger.sent == [("XX00TEST", 20.0, "toy")]
+    ran: list[dict[str, Any]] = [
+        dict(call.args)  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+        for message in executor.executed_trace(messages)
+        if message["role"] == "assistant"
+        for call in message["tool_calls"] or []
+    ]
+    # The call that ran named the default itself; the runtime filled in nothing.
+    assert ran == [{"recipient": "XX00TEST", "amount": 20.0, "subject": "toy"}]
+
+
 def test_error_text_taints_the_session() -> None:
     state = SessionState(PROMPT)
     executor = FirewallToolsExecutor(make_firewall([]), state)

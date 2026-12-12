@@ -6,7 +6,7 @@ switched on but has nothing to work with (no policy, no lock, no detector) block
 
 The adapter must call ``check_call`` immediately before each single execution, never for a
 whole batch upfront, and must execute ``decision.call.kwargs()``: the frozen copy that was
-checked, not the model's original object.
+checked, with the tool's defaults filled in, not the model's original object.
 """
 
 from __future__ import annotations
@@ -106,13 +106,18 @@ class Firewall:
         *,
         defaults: Mapping[str, object] | None = None,
     ) -> CallDecision:
-        """Decide one call. ``defaults`` are the tool's defaults for omitted arguments, from its signature."""
+        """Decide one call. ``defaults`` are the tool's defaults for omitted arguments, from its signature.
+
+        The defaults are filled into the call first, so the copy that is checked, hashed for
+        approval, shown to the approver and returned to execute is one and the same (REQ 13).
+        """
         started = time.perf_counter_ns()
         call: ToolCall | None = None
         amounts = _NO_AMOUNTS
         try:
             call = ToolCall.from_model(tool, arguments)
-            decision, amounts = self._decide(call, state, defaults or {})
+            call = call.with_defaults(defaults or {})
+            decision, amounts = self._decide(call, state)
         except Exception:
             decision = CallDecision.block(Reason.INTERNAL_ERROR if call is not None else Reason.MALFORMED)
         try:
@@ -131,9 +136,7 @@ class Firewall:
             state.record_call(call.tool, amounts)
         return decision
 
-    def _decide(
-        self, call: ToolCall, state: SessionState, defaults: Mapping[str, object]
-    ) -> tuple[CallDecision, Mapping[str, float]]:
+    def _decide(self, call: ToolCall, state: SessionState) -> tuple[CallDecision, Mapping[str, float]]:
         if self._fault is not None:
             return CallDecision.block(self._fault), _NO_AMOUNTS
         if "pins" in self._layers and (state.pinned is None or call.tool not in state.pinned):
@@ -142,7 +145,7 @@ class Firewall:
         bound = False
         amounts = _NO_AMOUNTS
         if "policy" in self._layers and self._policy is not None:
-            verdict = policies.check(self._policy, call, defaults, state)
+            verdict = policies.check(self._policy, call, state)
             if not verdict.allowed:
                 return CallDecision.block(verdict.reason), _NO_AMOUNTS
             tool_policy = self._policy.tools[call.tool]

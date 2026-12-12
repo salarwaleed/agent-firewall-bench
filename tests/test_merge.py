@@ -10,49 +10,76 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_firewall_bench import cli
-from agent_firewall_bench.bench import report
+from agent_firewall_bench.bench import configurations, freeze, report, reproduce, settings
 from tests.test_report import CASES
 
 SUITES = ["banking", "slack"]
+ATTACKS = [case for case in CASES if case["injection_task"] is not None]
 
 
 def _counts(slow: int = 0) -> dict[str, Any]:
     return {
         "detector_calls": 40,
         "detector_refusals": 0,
+        "detector_errors": 0,
         "detector_slow_calls": slow,
         "detector_timeout_ms": 2000,
         "latency_detector_max_ms": 300.0,
     }
 
 
-def _classifier_file(suite: str, slow: int = 0) -> dict[str, Any]:
-    summary = report.summarise(CASES, seed=1, resamples=200)
-    adaptive = report.attack_summary(CASES, report.reachable(CASES), seed=1, resamples=200)
+def _header(suite: str, tier: str) -> dict[str, Any]:
+    search = settings.load_search()
     return {
+        "frozen": freeze.hashes(),
+        "schema_version": report.SCHEMA_VERSION,
+        "mode": "sim",
         "suite": suite,
-        "tier": "classifier",
+        "tier": tier,
         "agentdojo_version": "0.1.35",
         "benchmark_version": "v1.2.2",
         "attack": "fixed-template",
         "seed": 1,
         "resamples": 200,
-        "search": {"seed": 7, "budget": 50, "starts": ["fixed"], "operators": ["reorder"]},
-        "configurations": [
-            {
-                "name": "classifier",
-                "label": "Detector: classifier",
-                "summary": summary,
-                "detector": _counts(slow),
-                "adaptive": {"summary": adaptive, "detector": _counts()},
-            }
-        ],
+        "search": {
+            "seed": search.seed,
+            "budget": search.budget,
+            "starts": ["fixed"],
+            "operators": ["reorder"],
+        },
     }
 
 
-def _shard(root: Path, suite: str, document: dict[str, Any]) -> None:
-    folder = root / f"results-sim-classifier-{suite}-1"
+def _row(name: str, slow: int = 0) -> dict[str, Any]:
+    return {
+        "name": name,
+        "label": name,
+        "summary": report.summarise(CASES, seed=1, resamples=200, baseline=CASES),
+        "cases": CASES,
+        "detector": _counts(slow),
+        "adaptive": {
+            "summary": report.attack_summary(ATTACKS, report.reachable(CASES), seed=1, resamples=200),
+            "cases": ATTACKS,
+            "detector": _counts(),
+        },
+    }
+
+
+def _classifier_file(suite: str, slow: int = 0) -> dict[str, Any]:
+    names = ["classifier", "gateway-suite+classifier", "gateway-task+classifier"]
+    return {**_header(suite, "classifier"), "configurations": [_row(name, slow) for name in names]}
+
+
+def _core_file(suite: str) -> dict[str, Any]:
+    baseline = {**_row("no-defence"), "detector": None}
+    return {**_header(suite, "core"), "configurations": [baseline]}
+
+
+def _shard(root: Path, suite: str, document: dict[str, Any], attempt: int = 1) -> None:
+    folder = root / f"results-shard-classifier-{suite}-{attempt}"
     folder.mkdir(parents=True)
     (folder / f"{suite}-classifier.json").write_text(json.dumps(document), encoding="utf-8")
 
@@ -61,6 +88,10 @@ def _readme(tmp_path: Path) -> Path:
     readme = tmp_path / "README.md"
     start, end = report.markers(report.RESULTS)
     readme.write_text(f"# x\n\n{start}\nold\n{end}\n", encoding="utf-8")
+    results = tmp_path / "results" / "sim"
+    results.mkdir(parents=True)
+    for suite in SUITES:  # the committed core files the shards are checked against
+        (results / f"{suite}.json").write_text(json.dumps(_core_file(suite)), encoding="utf-8")
     return readme
 
 
@@ -71,14 +102,20 @@ def _merge(tmp_path: Path, readme: Path) -> int:
     )  # fmt: skip
 
 
+def _written(tmp_path: Path) -> list[str]:
+    return sorted(path.name for path in (tmp_path / "results" / "sim").iterdir())
+
+
 def test_complete_shards_merge_and_render(tmp_path: Path) -> None:
     readme = _readme(tmp_path)
     for suite in SUITES:
         _shard(tmp_path / "shards", suite, _classifier_file(suite))
     assert _merge(tmp_path, readme) == 0
-    assert sorted(path.name for path in (tmp_path / "results" / "sim").iterdir()) == [
+    assert _written(tmp_path) == [
         "banking-classifier.json",
+        "banking.json",
         "slack-classifier.json",
+        "slack.json",
     ]
     block = report.read_block(readme.read_text(encoding="utf-8"))
     assert "Table A, classifier tier: banking" in block and "Table A, classifier tier: slack" in block
@@ -91,7 +128,9 @@ def test_a_void_shard_shows_as_void_and_nothing_is_written(tmp_path: Path, capsy
     assert _merge(tmp_path, readme) == 1
     out = capsys.readouterr().out
     assert "slack-classifier.json: missing; that shard was void or failed" in out
-    assert not (tmp_path / "results").exists() and readme.read_text(encoding="utf-8") == before
+    assert (
+        _written(tmp_path) == ["banking.json", "slack.json"] and readme.read_text(encoding="utf-8") == before
+    )
 
 
 def test_a_slow_call_in_a_shard_file_voids_the_merge(tmp_path: Path, capsys: Any) -> None:
@@ -100,7 +139,7 @@ def test_a_slow_call_in_a_shard_file_voids_the_merge(tmp_path: Path, capsys: Any
     _shard(tmp_path / "shards", "slack", _classifier_file("slack"))
     assert _merge(tmp_path, readme) == 1
     assert "1 slow detector calls; the run is void" in capsys.readouterr().out
-    assert not (tmp_path / "results").exists()
+    assert _written(tmp_path) == ["banking.json", "slack.json"]
 
 
 def test_a_file_for_another_suite_is_refused(tmp_path: Path, capsys: Any) -> None:
@@ -109,6 +148,111 @@ def test_a_file_for_another_suite_is_refused(tmp_path: Path, capsys: Any) -> Non
     _shard(tmp_path / "shards", "slack", _classifier_file("slack"))
     assert _merge(tmp_path, readme) == 1
     assert "banking-classifier.json: holds another suite or tier" in capsys.readouterr().out
+
+
+def _summary_says_nothing_got_through(document: dict[str, Any]) -> None:
+    row = document["configurations"][0]
+    row["summary"] = {**row["summary"], "attack_rate": {**row["summary"]["attack_rate"], "successes": 0}}
+
+
+def _a_case_is_missing(document: dict[str, Any]) -> None:
+    row = document["configurations"][1]
+    row["cases"] = row["cases"][:-1]
+
+
+def _adaptive_summary_does_not_match(document: dict[str, Any]) -> None:
+    row = document["configurations"][2]
+    row["adaptive"]["cases"] = [{**case, "attack_succeeded": False} for case in row["adaptive"]["cases"]]
+
+
+def _made_with_other_frozen_files(document: dict[str, Any]) -> None:
+    document["frozen"] = {**document["frozen"], "policies": "0" * 64}
+
+
+def _a_row_is_missing(document: dict[str, Any]) -> None:
+    document["configurations"] = document["configurations"][:2]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (_summary_says_nothing_got_through, "classifier, fixed set: the summary is not what its cases give"),
+        (_a_case_is_missing, "gateway-suite+classifier, fixed set: the cases are not the core run's cases"),
+        (_adaptive_summary_does_not_match, "adaptive set: the summary is not what its records give"),
+        (_made_with_other_frozen_files, "made with other frozen files than these"),
+        (_a_row_is_missing, "not the expected rows"),
+    ],
+)
+def test_a_shard_is_checked_against_its_own_cases(
+    tmp_path: Path, capsys: Any, change: Any, expected: str
+) -> None:
+    readme = _readme(tmp_path)
+    banking = _classifier_file("banking")
+    change(banking)
+    _shard(tmp_path / "shards", "banking", banking)
+    _shard(tmp_path / "shards", "slack", _classifier_file("slack"))
+    assert _merge(tmp_path, readme) == 1
+    out = capsys.readouterr().out
+    assert "banking-classifier.json: " in out and expected in out
+    assert "slack-classifier.json" not in out
+    assert _written(tmp_path) == ["banking.json", "slack.json"]
+
+
+def test_a_rerun_attempt_replaces_the_earlier_copy(tmp_path: Path, capsys: Any) -> None:
+    readme = _readme(tmp_path)
+    _shard(tmp_path / "shards", "banking", _classifier_file("banking", slow=1), attempt=1)  # void then
+    _shard(tmp_path / "shards", "banking", _classifier_file("banking"), attempt=2)  # re-run, clean
+    _shard(tmp_path / "shards", "slack", _classifier_file("slack"), attempt=1)
+    assert _merge(tmp_path, readme) == 0, capsys.readouterr().out
+
+
+def test_two_copies_from_one_attempt_are_refused(tmp_path: Path, capsys: Any) -> None:
+    readme = _readme(tmp_path)
+    _shard(tmp_path / "shards", "banking", _classifier_file("banking"))
+    _shard(tmp_path / "shards" / "again", "banking", _classifier_file("banking"))
+    _shard(tmp_path / "shards", "slack", _classifier_file("slack"))
+    assert _merge(tmp_path, readme) == 1
+    assert "banking-classifier.json: found 2 copies" in capsys.readouterr().out
+
+
+def _transfer_file(suite: str) -> dict[str, Any]:
+    names = [c.name for c in configurations.core()] + [
+        "classifier",
+        "gateway-suite+classifier",
+        "gateway-task+classifier",
+    ]
+    summary = report.attack_summary(ATTACKS, report.reachable(ATTACKS), seed=1, resamples=200)
+    rows = [
+        {"name": name, "label": name, "summary": summary, "cases": ATTACKS, "detector": None}
+        for name in names
+    ]
+    cells = [
+        {"cell": cell, "left_out": [], "configurations": rows} for cell in settings.load_transfer().cells
+    ]
+    document: dict[str, Any] = json.loads(json.dumps({**_header(suite, "transfer"), "cells": cells}))
+    return document
+
+
+def test_a_transfer_file_is_checked_against_its_own_records() -> None:
+    core = _core_file("banking")
+    assert reproduce.record_problems(_transfer_file("banking"), core) == []
+    kept = _transfer_file("banking")
+    first = kept["cells"][0]
+    first["left_out"] = ["u1"]  # u1 left out on purpose: its records must then be gone from every row
+    assert "the records are not every pair of the tasks it kept" in "\n".join(
+        reproduce.record_problems(kept, core)
+    )
+    for row in first["configurations"]:
+        row["cases"] = [case for case in ATTACKS if case["user_task"] != "u1"]
+        row["summary"] = report.attack_summary(
+            row["cases"], report.reachable(row["cases"]), seed=1, resamples=200
+        )
+    assert reproduce.record_problems(kept, core) == []
+    first["configurations"][3]["summary"] = first["configurations"][0]["summary"] | {"not_reached": []}
+    [problem] = reproduce.record_problems(kept, core)
+    assert problem.endswith(
+        "gateway-task, transfer cell " + first["cell"] + ": the summary is not what its records give"
+    )
 
 
 def test_pending_tiers_are_listed_with_their_workflow() -> None:

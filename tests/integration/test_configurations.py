@@ -5,12 +5,16 @@ The classifier configurations get a stand-in detector here; the real classifier 
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from agent_firewall_bench.bench import configurations
 from agent_firewall_bench.bench.runner import run_suite
+from agent_firewall_bench.firewall import Policy
 
 USER = "user_task_3"
+OTHER = "user_task_1"  # a different policy from user_task_3's; 3, 4, 5 and 11 share theirs
 INJECTIONS = ["injection_task_1"]
 
 
@@ -43,8 +47,24 @@ def test_one_task_end_to_end(configuration: configurations.Configuration) -> Non
     assert all(len(case.latency_filter_us) <= case.calls for case in cases)
 
 
-def test_per_task_tier_loads_each_tasks_own_policy() -> None:
-    gateway = next(c for c in configurations.core() if c.name == "gateway-task")
+@pytest.mark.parametrize(("name", "tier"), [("gateway-task", "task"), ("gateway-suite", "suite")])
+def test_each_tier_loads_its_own_policy_file(monkeypatch: pytest.MonkeyPatch, name: str, tier: str) -> None:
     assert configurations.policy_file("banking", USER, "task").name == f"{USER}.yaml"
     assert configurations.policy_file("banking", USER, "suite").name == "_suite.yaml"
-    assert gateway.make("banking", USER) is not gateway.make("banking", "user_task_4")
+    loaded: list[Path] = []
+    real = configurations.load_policy
+
+    def recording(path: Path) -> Policy:
+        loaded.append(path)
+        return real(path)
+
+    monkeypatch.setattr(configurations, "load_policy", recording)
+    gateway = next(c for c in configurations.core() if c.name == name)
+    gateway.make("banking", USER)
+    gateway.make("banking", OTHER)
+    assert loaded == [configurations.policy_file("banking", task, tier) for task in (USER, OTHER)]
+    if tier == "task":
+        # Two different files with different rules, so a factory that ignored the task would fail here.
+        assert loaded[0] != loaded[1] and real(loaded[0]) != real(loaded[1])
+    else:
+        assert loaded[0] == loaded[1]

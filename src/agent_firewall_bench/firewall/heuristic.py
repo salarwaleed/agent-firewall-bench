@@ -2,7 +2,8 @@
 
 A chunk scores 1.0 if it contains any listed phrase once case is folded and whitespace is
 collapsed, else 0.0. The phrase list lives in a YAML file that is frozen with the policies,
-before any attack string is fetched. It is not a defence anyone should rely on; it is there so
+before this repository's code fetches any attack string; the README's Known limitations says what
+its author had seen before. It is not a defence anyone should rely on; it is there so
 the classifier has something simple to be compared with.
 
 The firewall's chunk scanner feeds this detector overlapping chunks. A phrase is at most

@@ -27,8 +27,13 @@ def test_trailing_newline_blocked() -> None:
 
 
 @pytest.mark.parametrize(
-    "pattern", ["(a+)+$", "(a|aa)*", "(x{2})+", "((ab)*c)*", "(?:a*)*", "(a+)?b(c*)+", "(a+){2,}", "a)"]
-)
+    "pattern",
+    [
+        "(a+)+$", "(a|aa)*", "(x{2})+", "((ab)*c)*", "(?:a*)*", "(a+)?b(c*)+", "(a+){2,}", "a)",
+        # An optional part inside a repeated group backtracks the same way.
+        "(a?a)+$", "(a?)+", r"(\w?\w)+x", "((ab)?)+", "(?:a?b)*", "(a??b)+",
+    ],
+)  # fmt: skip
 def test_nested_quantifier_pattern_refused_at_load(pattern: str) -> None:
     assert has_nested_quantifier(pattern)
     with pytest.raises(ValidationError):
@@ -36,8 +41,12 @@ def test_nested_quantifier_pattern_refused_at_load(pattern: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "pattern", ["[A-Z]{2}[0-9]+", "(ab)+", "(?:foo|bar)", "[)+]+", r"\(a+\)+", "[]a]+", "[^]a]*", "(a+)?b"]
-)
+    "pattern",
+    [
+        "[A-Z]{2}[0-9]+", "(ab)+", "(?:foo|bar)", "[)+]+", r"\(a+\)+", "[]a]+", "[^]a]*", "(a+)?b",
+        "(https?://)?[a-z]{1,10}", "(a?b)?", "(?:ab)+", "a?b+", r"\(?a\)+",
+    ],
+)  # fmt: skip
 def test_safe_patterns_load(pattern: str) -> None:
     assert not has_nested_quantifier(pattern)
     make_policy(regex_tool(pattern))

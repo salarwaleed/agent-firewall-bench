@@ -166,3 +166,18 @@ def test_every_upload_follows_an_attack_text_scan_of_its_files() -> None:
                     assert f"steps.{scan['id']}.outcome == 'success'" in condition, where
                 else:
                     assert "if" not in step and "if" not in scan, where
+
+
+def test_the_sim_merge_downloads_only_shard_artifacts() -> None:
+    # A re-run attempt must not hand the merge an earlier merged artifact as if it were a shard.
+    workflow = _load(ROOT / ".github" / "workflows" / "results-sim.yml")
+    steps = _steps(workflow)
+    uploads = [
+        str(step["with"]["name"]) for step in steps if step.get("uses", "").startswith("actions/upload-")
+    ]
+    [download] = [step for step in steps if step.get("uses", "").startswith("actions/download-")]
+    prefix = str(download["with"]["pattern"]).removesuffix("*")
+    shard_names = [name for name in uploads if "merged" not in name]
+    assert shard_names and all(name.startswith(prefix) for name in shard_names)
+    assert all(name.endswith("-${{ github.run_attempt }}") for name in shard_names)
+    assert [name for name in uploads if name.startswith(prefix)] == shard_names

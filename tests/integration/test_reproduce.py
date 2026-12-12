@@ -102,7 +102,9 @@ def test_core_tier_records_detector_counts_per_run(tmp_path: Path) -> None:
             assert counts["detector_calls"] > 0
             assert (counts["detector_slow_calls"], counts["detector_timeout_ms"]) == (0, 2000)
     block = report.read_block((tmp_path / "README.md").read_text(encoding="utf-8"))
-    assert "0 detector timeouts; slowest chunk " in block and "of a 2,000 ms limit" in block
+    assert (
+        "0 detector timeouts; 0 detector errors; slowest chunk " in block and "of a 2,000 ms limit" in block
+    )
 
     # A committed file with a slow call, or with no counts, fails the check.
     by_name["heuristic"]["adaptive"]["detector"]["detector_slow_calls"] = 2
@@ -166,6 +168,12 @@ def test_classifier_tier_writes_its_own_file_and_latency(tmp_path: Path) -> None
     block = report.read_block(readme.read_text(encoding="utf-8"))
     assert "Table A, classifier tier: banking" in block and "not re-run in CI" in block
     assert check(tmp_path, readme, rerun=False) == []
+    # A real shard holds up against its own cases and a core run of the same tasks; only the
+    # short test budget differs from the frozen one the merge expects.
+    core = suite_results("banking", user_tasks=ONE_TASK, budget=2)
+    assert reproducing.record_problems(document, core) == [
+        "banking-classifier.json: the adaptive search did not use the frozen seed and budget"
+    ]
 
 
 class FlagsEverything:
@@ -233,7 +241,7 @@ def _toy_document(**counts: Any) -> dict[str, Any]:
 
 def test_detector_problems_reads_transfer_rows() -> None:
     assert reproducing.detector_problems(_toy_document()) == []
-    slow = _toy_document(detector_slow_calls=1)
+    slow = _toy_document(detector_slow_calls=1, detector_refusals=0, detector_errors=0)
     assert reproducing.detector_problems(slow) == [
         "banking-transfer.json: x, transfer cell c: 1 slow detector calls; the run is void, "
         "re-run this suite and tier on a quiet machine"

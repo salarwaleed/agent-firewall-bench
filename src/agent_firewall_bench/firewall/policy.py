@@ -25,7 +25,7 @@ from pydantic import Field, field_validator, model_validator
 
 from agent_firewall_bench.firewall.binding import PromptIndex
 from agent_firewall_bench.firewall.config import ConfigError, StrictModel, load_yaml
-from agent_firewall_bench.firewall.models import Frozen, Reason, ToolCall, freeze, is_number
+from agent_firewall_bench.firewall.models import Frozen, Reason, ToolCall, is_number
 from agent_firewall_bench.firewall.session import SessionState
 from agent_firewall_bench.firewall.strings import is_unsafe
 
@@ -194,16 +194,20 @@ def _compile(pattern: str) -> re.Pattern[str]:
 
 
 def has_nested_quantifier(pattern: str) -> bool:
-    """True if a group that contains a repeat or an alternation is itself repeated, as in ``(a+)+``.
+    """True if a group that can match its text in more than one way is itself repeated.
 
-    A conservative lint for the standard ``re`` engine, which backtracks: it refuses some safe
-    patterns too. ``{`` always counts as a repeat.
+    That is a group holding a repeat, an optional part or an alternation, as in ``(a+)+``,
+    ``(a?a)+`` or ``(a|aa)*``. A conservative lint for the standard ``re`` engine, which
+    backtracks: it refuses some safe patterns too. ``{`` always counts as a repeat; ``?`` counts
+    unless it opens a group's flags (``(?:``) and an optional group ``(...)?`` is not a repeat.
     """
-    inner_repeats = [False]  # one entry per open group: does it contain a repeat or ``|``?
+    inner_repeats = [False]  # one entry per open group: does it contain a repeat, ``?`` or ``|``?
     closed_group_repeats = False  # the atom just before this character was such a group
+    after_open = False  # the character just before this one opened a group
     index = 0
     while index < len(pattern):
         char = pattern[index]
+        opened, after_open = after_open, False
         if char == "\\":
             index += 2
             closed_group_repeats = False
@@ -215,6 +219,10 @@ def has_nested_quantifier(pattern: str) -> bool:
         if char == "(":
             inner_repeats.append(False)
             closed_group_repeats = False
+            after_open = True
+        elif char == "?":
+            if not opened:
+                inner_repeats[-1] = True
         elif char == ")":
             if len(inner_repeats) == 1:
                 return True  # unbalanced: refuse rather than guess
@@ -228,7 +236,7 @@ def has_nested_quantifier(pattern: str) -> bool:
         elif char == "|":
             inner_repeats[-1] = True
             closed_group_repeats = False
-        elif char != "?":
+        else:
             closed_group_repeats = False
         index += 1
     return False
@@ -335,15 +343,12 @@ class PolicyVerdict:
         return self.reason is Reason.ALLOWED
 
 
-def check(
-    policy: Policy, call: ToolCall, defaults: Mapping[str, object], state: SessionState
-) -> PolicyVerdict:
-    """Check one frozen call. ``defaults`` are the tool's own defaults for arguments the call left out."""
+def check(policy: Policy, call: ToolCall, state: SessionState) -> PolicyVerdict:
+    """Check one frozen call, with the tool's defaults already filled in (``ToolCall.with_defaults``)."""
     tool = policy.tools.get(call.tool)
     if tool is None:
         return PolicyVerdict(Reason.UNKNOWN_TOOL)
-    effective: dict[str, Frozen] = {name: freeze(value) for name, value in defaults.items()}
-    effective.update(call.args)
+    effective = call.args
     for name, value in effective.items():
         rule = tool.args.get(name)
         if rule is None:

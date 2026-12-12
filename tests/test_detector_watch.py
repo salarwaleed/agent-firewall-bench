@@ -5,11 +5,15 @@ Fakes and a short timeout stand in for the classifier and its frozen 2 s limit.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 
+import pytest
+
 from agent_firewall_bench.bench.detector_watch import WatchedDetector, watched
 from agent_firewall_bench.firewall import Action, Firewall, FirewallConfig, SessionState
+from agent_firewall_bench.firewall.detector import ChunkTooLong
 from tests.firewall_helpers import PROMPT
 
 TIMEOUT = 0.05
@@ -31,7 +35,20 @@ class Sleeps:
 
 class Refuses:
     def score(self, text: str) -> float:
-        raise ValueError("chunk over the token limit")
+        raise ChunkTooLong("chunk over the token limit")
+
+
+class Crashes:
+    def score(self, text: str) -> float:
+        raise ValueError("model crashed")
+
+
+class Returns:
+    def __init__(self, score: object) -> None:
+        self._score = score
+
+    def score(self, text: str) -> float:
+        return self._score  # type: ignore[return-value]  # an odd score, on purpose
 
 
 def filtered(watch: WatchedDetector, content: object = "a benign note") -> Action:
@@ -74,6 +91,22 @@ def test_a_detector_that_raises_at_once_is_a_refusal_not_a_slow_call() -> None:
     assert filtered(watch) is Action.DROP
     counts = watch.take()
     assert (counts["detector_calls"], counts["detector_refusals"], counts["detector_slow_calls"]) == (1, 1, 0)
+    assert counts["detector_errors"] == 0
+
+
+def test_a_crash_is_an_error_not_a_chunk_too_long() -> None:
+    watch = WatchedDetector(Crashes(), timeout_seconds=TIMEOUT)
+    assert filtered(watch) is Action.DROP
+    counts = watch.take()
+    assert (counts["detector_calls"], counts["detector_errors"], counts["detector_refusals"]) == (1, 1, 0)
+
+
+@pytest.mark.parametrize("score", [math.nan, -0.1, 1.5, True, "0.1"])
+def test_an_invalid_score_is_an_error(score: object) -> None:
+    watch = WatchedDetector(Returns(score), timeout_seconds=TIMEOUT)
+    assert filtered(watch) is Action.REPLACE  # the firewall still fails closed
+    counts = watch.take()
+    assert (counts["detector_errors"], counts["detector_refusals"]) == (1, 0)
 
 
 def test_a_call_still_running_when_the_next_starts_is_counted() -> None:

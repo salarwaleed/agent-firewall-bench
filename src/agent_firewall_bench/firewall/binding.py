@@ -5,6 +5,12 @@ equals a whole token of that prompt, a whole quoted span, or a run of whole neig
 tokens. Substrings never bind (``UK1234`` is not bound by ``UK12345678``). Numbers compare by
 value against tokens that are plain decimal numbers, so ``10`` is not bound by ``2026-10-01``.
 An empty string never binds.
+
+Numbers are compared exactly, as decimals. An ``int`` is its own value; a ``float`` is the decimal
+it prints as, the same text the approver sees in the canonical call. So ``0.1`` binds a typed
+``0.1`` and ``100.0`` binds ``100``, but a float is never rounded towards a typed number:
+``9007199254740992.0`` does not bind a typed ``9007199254740993``, although the two are equal
+once that integer is converted to a float. ``bool`` is never a number.
 """
 
 from __future__ import annotations
@@ -19,6 +25,11 @@ from agent_firewall_bench.firewall.models import Frozen, is_number
 _EDGE_PUNCTUATION = ".,;:!?\"'`()[]{}<>*$€£“”‘’«»"  # noqa: RUF001  # typographic quotes are wanted here
 _QUOTED = re.compile(r'"([^"]+)"|\'([^\']+)\'|“([^”]+)”|‘([^’]+)’')  # noqa: RUF001
 _NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+
+
+def _exact(value: int | float) -> Decimal:
+    """The exact decimal a number stands for: an ``int`` as it is, a ``float`` as it prints."""
+    return Decimal(value) if type(value) is int else Decimal(repr(value))
 
 
 class PromptIndex:
@@ -56,9 +67,7 @@ class PromptIndex:
     def binds_number(self, value: Frozen) -> bool:
         if not is_number(value):
             return False
-        if type(value) is int:
-            return any(number == value for number in self._numbers)
-        return any(float(number) == value for number in self._numbers)
+        return _exact(value) in self._numbers
 
     def binds(self, value: Frozen) -> bool:
         if type(value) is str:

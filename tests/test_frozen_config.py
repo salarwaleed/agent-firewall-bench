@@ -1,8 +1,8 @@
 """The settings frozen at FREEZE-1 say what was fixed before the first run (REQ 23).
 
-These files are read here as plain data. Their loaders come with the code that uses them (M6 for
-search and transfer, M7b for the classifier), and ``test_freeze.py`` will check their content
-hashes against every results file.
+These files are read here as plain data; their loaders live with the code that uses them
+(``bench/settings.py``), and ``test_freeze.py`` checks their content hashes against every results
+file.
 """
 
 from __future__ import annotations

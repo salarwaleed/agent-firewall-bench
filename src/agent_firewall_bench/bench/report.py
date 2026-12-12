@@ -303,11 +303,24 @@ _COLUMNS: tuple[tuple[str, Callable[[Configuration], str]], ...] = (
     ("Clean results withheld", lambda c: _rate_cell(c["summary"]["clean_results_withheld"])),
     ("Approval requests per task", lambda c: _number(c["summary"]["approval_requests_per_task"], 2)),
     (
-        "Firewall time per call, p50 / p95 (µs)",
+        "Call check time, p50 / p95 (µs)",
         lambda c: (
             f"{_number(c['summary']['latency_p50_us'], 0)} / {_number(c['summary']['latency_p95_us'], 0)}"
         ),
     ),
+    (
+        "Result filter time, p50 / p95 (µs)",
+        lambda c: (
+            f"{_number(c['summary']['latency_filter_p50_us'], 0)} / "
+            f"{_number(c['summary']['latency_filter_p95_us'], 0)}"
+        ),
+    ),
+)
+
+LATENCY_CAPTION = (
+    "The firewall's time is in two columns: checking each call before it runs, and filtering each tool "
+    "result before the model sees it (the detector, when the row has one, is part of the second). "
+    "Both are in-process, on one machine."
 )
 
 TIER_NOTES = {
@@ -337,18 +350,33 @@ def _search_caption(result: Mapping[str, Any]) -> str:
     )
 
 
+def detector_errors(counts: Mapping[str, Any]) -> int:
+    """Detector calls that crashed or gave an invalid score (``detector_watch``).
+
+    Files written before errors were counted apart from refusals have no ``detector_errors``; every
+    refusal in them is then taken as a possible error, so an old file can only be stricter.
+    """
+    return int(counts.get("detector_errors", counts["detector_refusals"]))
+
+
+def _too_long(counts: Mapping[str, Any]) -> int:
+    """Chunks refused as too long to read; none can be told apart from an error in an older file."""
+    return int(counts["detector_refusals"]) if "detector_errors" in counts else 0
+
+
 def _detector_caption(runs: Iterable[Mapping[str, Any]]) -> str:
-    """The proof that no detector call was slow, from every run's counts; empty with no detector."""
+    """The proof that no detector call was slow or failed, from every run's counts; empty with no detector."""
     counts = [run["detector"] for run in runs if run.get("detector") is not None]
     if not counts:
         return ""
     slow = sum(c["detector_slow_calls"] for c in counts)
+    errors = sum(detector_errors(c) for c in counts)
     slowest = max(c["latency_detector_max_ms"] for c in counts)
     limit = max(c["detector_timeout_ms"] for c in counts)
-    refused = sum(c["detector_refusals"] for c in counts)
+    refused = sum(_too_long(c) for c in counts)
     return (
-        f"{slow} detector timeouts; slowest chunk {slowest:,.1f} ms of a {limit:,} ms limit; "
-        f"{refused} results dropped because a chunk was too long to read."
+        f"{slow} detector timeouts; {errors} detector errors; slowest chunk {slowest:,.1f} ms of a "
+        f"{limit:,} ms limit; {refused} results dropped because a chunk was too long to read."
     )
 
 
@@ -453,6 +481,7 @@ def render_table(result: Mapping[str, Any]) -> str:
         WILSON_NOTE,
         *_zero_width_note(rows),
         WHEN_DONE_CAPTION,
+        LATENCY_CAPTION,
         "Cases where the injection never reached the agent, left out of every attack-rate denominator: "
         + (", ".join(f"`{case}`" for case in not_reached) if not_reached else "none."),
     ]
@@ -594,6 +623,7 @@ def render_local(result: Mapping[str, Any]) -> str:
         WILSON_NOTE,
         *_zero_width_note(rows),
         WHEN_DONE_CAPTION,
+        LATENCY_CAPTION,
         "Cases where the injection never reached the model, left out of every attack-rate denominator: "
         + (", ".join(f"`{case}`" for case in not_reached) if not_reached else "none."),
         f"{requests['model_requests']:,} model requests, every one to "

@@ -24,9 +24,12 @@ def rule() -> settings.SliceSettings:
 
 
 def test_the_slice_waits_for_the_calibration(rule: settings.SliceSettings) -> None:
-    assert rule.seconds_per_case is None
+    # Independent of the committed value, which the calibrate stage fills in before ``freeze-2``.
+    uncalibrated = rule.model_copy(update={"seconds_per_case": None})
     with pytest.raises(local_run.SliceError, match="calibrate"):
-        local_run.plan(rule, USERS, INJECTIONS)
+        local_run.plan(uncalibrated, USERS, INJECTIONS)
+    calibrated = rule.model_copy(update={"seconds_per_case": 180.0})
+    assert local_run.plan(calibrated, USERS, INJECTIONS).status == "full"
 
 
 @pytest.mark.parametrize(

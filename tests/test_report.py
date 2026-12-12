@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from agent_firewall_bench.bench import report
+from agent_firewall_bench.bench import report, reproduce
 
 
 def case(
@@ -112,14 +112,24 @@ def test_rendered_table_carries_the_required_caption_and_counts() -> None:
     assert report.WHEN_DONE_CAPTION in block
     assert "Wilson interval over user tasks" in block
     assert "| False-block rate | Clean results withheld |" in block
+    # The time to filter a result is shown beside the time to check a call, never left out.
+    assert block.count("| Call check time, p50 / p95 (µs) | Result filter time, p50 / p95 (µs) |") == 1
+    assert report.LATENCY_CAPTION in block
+    filtered = _document()
+    filtered["configurations"][0]["summary"] = report.summarise(
+        [case("u1", None, filtered=3), case("u1", "i1", filtered=1)], seed=1, resamples=200
+    )
+    [row] = [line for line in report.render_block([filtered]).splitlines() if line.startswith("| Control |")]
+    assert row.endswith("| 20 / 30 | 5 / 5 |")
     assert "detector timeouts" not in block  # no detector in this row
     assert report.render_block([]) == report.PLACEHOLDER
 
 
-def _counts(slow: int = 0, max_ms: float = 0.4, refusals: int = 0) -> dict[str, Any]:
+def _counts(slow: int = 0, max_ms: float = 0.4, refusals: int = 0, errors: int = 0) -> dict[str, Any]:
     return {
         "detector_calls": 40,
         "detector_refusals": refusals,
+        "detector_errors": errors,
         "detector_slow_calls": slow,
         "detector_timeout_ms": 2000,
         "latency_detector_max_ms": max_ms,
@@ -138,9 +148,24 @@ def test_table_caption_carries_the_detector_timeout_line() -> None:
     ]
     block = report.render_block([document])
     assert (
-        "0 detector timeouts; slowest chunk 830.2 ms of a 2,000 ms limit; "
+        "0 detector timeouts; 0 detector errors; slowest chunk 830.2 ms of a 2,000 ms limit; "
         "3 results dropped because a chunk was too long to read." in block
     )
+
+
+def test_a_detector_error_is_never_shown_as_a_chunk_too_long() -> None:
+    document = _document()
+    row = document["configurations"][0]
+    document["configurations"] = [{**row, "detector": _counts(errors=2)}]
+    assert "2 detector errors" in report.render_block([document])
+    assert reproduce.detector_problems(document) == [
+        "banking.json: x, fixed set: 2 detector calls raised or gave an invalid score; the run is void"
+    ]
+    # A file from before errors were counted apart: each refusal might have been a crash.
+    old = {key: value for key, value in _counts(refusals=1).items() if key != "detector_errors"}
+    document["configurations"] = [{**row, "detector": old}]
+    assert "1 detector errors" in report.render_block([document])
+    assert len(reproduce.detector_problems(document)) == 1
 
 
 def test_replace_and_read_block_round_trip() -> None:

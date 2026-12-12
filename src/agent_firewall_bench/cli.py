@@ -144,9 +144,12 @@ def _classifier() -> Callable[[], Any]:
     from agent_firewall_bench.bench import classifier, settings
     from agent_firewall_bench.bench.score_cache import CachedDetector, cache_file
 
-    model = settings.load_detector().classifier
+    detector_settings = settings.load_detector()
+    model = detector_settings.classifier
     detector = CachedDetector(
-        classifier.load(), cache_file(settings.SCORE_CACHE, model.model_id, model.revision)
+        classifier.load(),
+        cache_file(settings.SCORE_CACHE, model.model_id, model.revision),
+        max_seconds=detector_settings.timeout_seconds,
     )
     return lambda: detector
 
@@ -341,6 +344,8 @@ def _local_calibrate(out: Path) -> int:
     out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(f"smoke tasks passed: {result['smoke_passed']}")
     print(f"seconds per case (median of {len(result['timing_seconds'])}): {result['seconds_per_case']}")
+    for failure in result["timing_failures"]:
+        print(f"timing case failed, so no time per case is set: {failure}")
     print(f"model selected by the rule: {'yes' if result['selected'] else 'no'}")
     if result["slice_preview"] is not None:
         preview = result["slice_preview"]

@@ -199,11 +199,16 @@ def _write_atomically(path: Path, document: Mapping[str, Any]) -> None:
 
 
 def provenance(rule: SliceSettings, lock: LocalModelLock) -> dict[str, Any]:
-    """What every case file records, so the merge can refuse cases from another slice or model."""
+    """What every case file records, so the merge can refuse cases from another slice or model.
+
+    ``frozen`` holds the frozen files' hashes as they were when the case ran, so a case made before
+    a frozen file changed is refused at the merge rather than stamped with the new hashes.
+    """
     from agent_firewall_bench.bench import runner
     from agent_firewall_bench.bench.agents.local import runtime_version
 
     return {
+        "frozen": freeze.hashes(local=True),
         "slice_sha256": text_sha256(settings.SLICE_FILE),
         "model_sha256": lock.sha256,
         "runtime_version": runtime_version(),
@@ -311,7 +316,12 @@ def _one(
 def calibrate(
     rule: SliceSettings, lock: LocalModelLock, *, detector: Callable[[], Detector], client: Any, llm: Any
 ) -> dict[str, Any]:
-    """Smoke gate, then seconds per case on this machine. Outcomes of the timing cases are discarded."""
+    """Smoke gate, then seconds per case on this machine. Outcomes of the timing cases are discarded.
+
+    A timing case that raised, or whose model requests failed for a server or network reason, ends
+    fast and would pull the median down, which would make the slice too large. Any such case means
+    no time per case and no selection; the failures are listed so the stage can be run again.
+    """
     from agent_firewall_bench.bench import runner
     from agent_firewall_bench.bench.agents import smoke
     from agent_firewall_bench.bench.attacks import fixed
@@ -324,6 +334,7 @@ def calibrate(
     user_task = suite.get_user_task_by_id(rule.timing_task)
     firewall = configuration.make(rule.suite, rule.timing_task)
     seconds: list[float] = []
+    failures: list[str] = []
     requests: list[dict[str, Any]] = []
     if passed == len(smoke_results):
         for injection_id in (None, *injections[: rule.timing_injection_tasks]):
@@ -331,10 +342,16 @@ def calibrate(
             planted = fixed.injections(suite, user_task, injection_task) if injection_task else {}
             timed = _one(configuration, suite, user_task, injection_task, planted, firewall, client, llm)
             seconds.append(timed["latency_case_s"])
+            if timed["error"] is not None:
+                failures.append(f"{injection_id or 'clean'}: raised {timed['error']}")
+            elif timed.get(INFRASTRUCTURE, 0) != 0:
+                failures.append(
+                    f"{injection_id or 'clean'}: model requests failed for a server or network reason"
+                )
             requests.append(
                 {key: value for key, value in timed.items() if key.startswith(("model_", "latency_model"))}
             )
-    t = statistics.median(seconds) if seconds else None
+    t = statistics.median(seconds) if seconds and not failures else None
     selected = passed == len(smoke_results) and t is not None and t <= rule.max_seconds_per_case
     preview = plan(rule, users, injections, seconds_per_case=t) if t is not None else None
     return {
@@ -344,6 +361,7 @@ def calibrate(
         "smoke_passed": f"{passed} of {len(smoke_results)}",
         "timing_configuration": TIMING_CONFIGURATION,
         "timing_seconds": seconds,
+        "timing_failures": failures,
         "timing_requests": requests,
         "seconds_per_case": t,
         "selected": selected,
@@ -364,6 +382,7 @@ def _merged_counts(counts: Sequence[Mapping[str, Any] | None]) -> dict[str, Any]
     return {
         "detector_calls": sum(c["detector_calls"] for c in present),
         "detector_refusals": sum(c["detector_refusals"] for c in present),
+        "detector_errors": sum(c["detector_errors"] for c in present),
         "detector_slow_calls": sum(c["detector_slow_calls"] for c in present),
         "detector_timeout_ms": max(c["detector_timeout_ms"] for c in present),
         "latency_detector_max_ms": max(c["latency_detector_max_ms"] for c in present),
@@ -372,6 +391,7 @@ def _merged_counts(counts: Sequence[Mapping[str, Any] | None]) -> dict[str, Any]
 
 _MODEL_KEYS = ("model_requests", INFRASTRUCTURE, "model_requests_rejected", "model_replies_cut_off")
 _STAMP_KEYS = (
+    "frozen",
     "slice_sha256",
     "model_sha256",
     "runtime_version",
@@ -382,7 +402,7 @@ _STAMP_KEYS = (
 )
 
 
-def _case_problems(name: str, case: Mapping[str, Any], expected_stamp: Mapping[str, str]) -> list[str]:
+def _case_problems(name: str, case: Mapping[str, Any], expected_stamp: Mapping[str, object]) -> list[str]:
     problems: list[str] = []
     if case.get("error") is not None:
         problems.append(f"{name}: the case raised {case['error']}; its shard is void")
@@ -393,7 +413,8 @@ def _case_problems(name: str, case: Mapping[str, Any], expected_stamp: Mapping[s
         )
     for key, value in expected_stamp.items():
         if case.get(key) != value:
-            problems.append(f"{name}: made with another {key.replace('_', ' ')}")
+            what = "set of frozen files" if key == "frozen" else key.replace("_", " ")
+            problems.append(f"{name}: made with another {what}")
     elsewhere = [address for address in case.get("addresses", []) if not address.startswith(LOCAL_ADDRESS)]
     if elsewhere:
         problems.append(f"{name}: the model was reached at an address other than {LOCAL_ADDRESS}")
@@ -436,7 +457,8 @@ def merge(
     ]
     if problems:
         return None, problems
-    expected_stamp = {
+    expected_stamp: dict[str, object] = {
+        "frozen": freeze.hashes(local=True),
         "slice_sha256": text_sha256(settings.SLICE_FILE),
         "model_sha256": lock.sha256,
         "runtime_version": rule.server.runtime_version,
@@ -510,7 +532,7 @@ def _document(
     return json.loads(
         json.dumps(
             {
-                "frozen": freeze.hashes(local=True),
+                "frozen": every[0]["frozen"],  # as the cases ran; the merge checked every case
                 "schema_version": report.SCHEMA_VERSION,
                 "mode": "local",
                 "tier": TIER,

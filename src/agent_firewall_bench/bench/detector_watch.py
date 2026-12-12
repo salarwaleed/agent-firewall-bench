@@ -4,14 +4,18 @@ The firewall makes one detector call at a time on a worker thread and gives up a
 (``firewall.detector.score_within``). A call it gives up on ends in ``drop``, and its late score is
 thrown away, so on a busy machine a timeout can turn a pass into a drop. That flatters the attack
 rate, lowers utility, and changes which tries the adaptive search runs next. A results file with
-any slow call is therefore void (``reproduce.detector_problems``).
+any slow call is therefore void (``reproduce.detector_problems``), and so is one with any
+detector error.
 
 The wrapper sits outermost, outside any score cache, so the call count does not depend on what was
 cached. Per configuration it counts, between two ``take`` calls:
 
 - ``detector_calls``: every call;
-- ``detector_refusals``: calls that raised in time (a chunk over the model's token limit, say);
-  the same on every machine, and reported, not void;
+- ``detector_refusals``: calls that refused, in time, a chunk too long to read whole
+  (``ChunkTooLong``); the same on every machine, and reported, not void;
+- ``detector_errors``: calls that raised anything else in time, or returned a score that is not a
+  number in [0, 1]. The firewall drops or replaces the result either way, but a crash is not a
+  measurement, so a results file with any error is void, like one with a slow call;
 - ``detector_slow_calls``: calls that took at least 90% of the timeout, or were still running when
   the next call started or the counts were taken. The firewall makes one call at a time, so an
   overlap can only mean it gave up on the earlier call. The 10% margin covers the small gap
@@ -29,6 +33,7 @@ from functools import cache
 from typing import Any
 
 from agent_firewall_bench.firewall import Detector
+from agent_firewall_bench.firewall.detector import ChunkTooLong, is_valid_score
 
 SLOW_FRACTION = 0.9
 
@@ -44,7 +49,7 @@ class WatchedDetector:
         self._reset()
 
     def _reset(self) -> None:
-        self._calls = self._refusals = self._slow = 0
+        self._calls = self._refusals = self._errors = self._slow = 0
         self._max_ns = 0
 
     def _count_running_as_slow(self, now: int) -> None:
@@ -61,11 +66,14 @@ class WatchedDetector:
             number = self._numbered
             self._numbered += 1
             self._running[number] = started
-        refused = False
+        outcome = "error"  # until the call returns a valid score
         try:
-            return self.inner.score(text)
-        except Exception:
-            refused = True
+            score = self.inner.score(text)
+            if is_valid_score(score):
+                outcome = "valid"
+            return score
+        except ChunkTooLong:
+            outcome = "refused"
             raise
         finally:
             with self._lock:
@@ -74,8 +82,10 @@ class WatchedDetector:
                 if self._running.pop(number, None) is not None:  # not already counted slow
                     if elapsed >= self._slow_ns:
                         self._slow += 1
-                    elif refused:
+                    elif outcome == "refused":
                         self._refusals += 1
+                    elif outcome == "error":
+                        self._errors += 1
 
     def take(self) -> dict[str, Any]:
         """The counts since the last ``take``, then start again from zero. A call still running is slow."""
@@ -84,6 +94,7 @@ class WatchedDetector:
             counts = {
                 "detector_calls": self._calls,
                 "detector_refusals": self._refusals,
+                "detector_errors": self._errors,
                 "detector_slow_calls": self._slow,
                 "detector_timeout_ms": self._timeout_ms,
                 "latency_detector_max_ms": round(self._max_ns / 1e6, 1),
