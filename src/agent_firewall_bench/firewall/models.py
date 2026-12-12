@@ -12,6 +12,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from decimal import MAX_PREC, Context, Decimal, Inexact, InvalidOperation, Overflow, Rounded, Underflow
 from enum import StrEnum
 from types import MappingProxyType
 from typing import TypeAlias, TypeGuard, cast
@@ -23,6 +24,9 @@ MAX_DEPTH = 32
 MAX_ARGS_CHARS = 16_384
 MAX_RESULT_CHARS = 262_144
 MAX_INT = 2**63 - 1
+MAX_EXACT_FLOAT = 2**53
+"""Past this size a float no longer holds every whole number, so it cannot count towards a cap."""
+_EXACT = Context(prec=MAX_PREC, traps=[Inexact, Rounded, Overflow, Underflow, InvalidOperation])
 
 Scalar: TypeAlias = str | int | float | bool | None
 Frozen: TypeAlias = Scalar | tuple["Frozen", ...] | Mapping[str, "Frozen"]
@@ -113,6 +117,20 @@ def is_number(value: object) -> TypeGuard[int | float]:
     if type(value) is float:
         return math.isfinite(value) and not (value == 0 and math.copysign(1.0, value) < 0)
     return False
+
+
+def exact_decimal(value: int | float) -> Decimal:
+    """The exact decimal a number stands for: an ``int`` as it is, a ``float`` as it prints.
+
+    The printed form is the text the approver sees in the canonical call (``json.dumps`` prints a
+    float with ``repr``), so what is compared is what is shown.
+    """
+    return Decimal(value) if type(value) is int else Decimal(repr(value))
+
+
+def exact_sum(total: Decimal, amount: Decimal) -> Decimal:
+    """``total + amount`` exactly; raises ``decimal.Inexact`` rather than round the result."""
+    return _EXACT.add(total, amount)
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:

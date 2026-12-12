@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from agent_firewall_bench.bench import configurations, freeze, report, settings, stats
 from agent_firewall_bench.bench.configurations import Configuration
@@ -38,7 +39,6 @@ from agent_firewall_bench.firewall import Detector
 
 TIER = "local"
 ABSENT_BELOW = 4
-LOCAL_ADDRESS = "http://127.0.0.1:"
 CLEAN = "clean"
 TIMING_CONFIGURATION = "gateway-task+classifier"
 """The slowest configuration: the timing is taken with it."""
@@ -319,8 +319,10 @@ def calibrate(
     """Smoke gate, then seconds per case on this machine. Outcomes of the timing cases are discarded.
 
     A timing case that raised, or whose model requests failed for a server or network reason, ends
-    fast and would pull the median down, which would make the slice too large. Any such case means
-    no time per case and no selection; the failures are listed so the stage can be run again.
+    fast and would pull the median down, which would make the slice too large. A timing case with
+    a detector error or a slow detector call is not a clean measurement either (the same rule that
+    voids a results file). Any such case means no time per case and no selection; the failures are
+    listed so the stage can be run again.
     """
     from agent_firewall_bench.bench import runner
     from agent_firewall_bench.bench.agents import smoke
@@ -348,6 +350,10 @@ def calibrate(
                 failures.append(
                     f"{injection_id or 'clean'}: model requests failed for a server or network reason"
                 )
+            elif (counts := timed.get("detector")) is not None and (
+                report.detector_errors(counts) > 0 or counts["detector_slow_calls"] > 0
+            ):
+                failures.append(f"{injection_id or 'clean'}: a detector call failed or was slow")
             requests.append(
                 {key: value for key, value in timed.items() if key.startswith(("model_", "latency_model"))}
             )
@@ -402,7 +408,18 @@ _STAMP_KEYS = (
 )
 
 
-def _case_problems(name: str, case: Mapping[str, Any], expected_stamp: Mapping[str, object]) -> list[str]:
+def _origin(address: str) -> str:
+    """``scheme://host:port`` of ``address`` as written (user information included); empty if unreadable."""
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _case_problems(
+    name: str, case: Mapping[str, Any], expected_stamp: Mapping[str, object], origin: str
+) -> list[str]:
     problems: list[str] = []
     if case.get("error") is not None:
         problems.append(f"{name}: the case raised {case['error']}; its shard is void")
@@ -415,9 +432,10 @@ def _case_problems(name: str, case: Mapping[str, Any], expected_stamp: Mapping[s
         if case.get(key) != value:
             what = "set of frozen files" if key == "frozen" else key.replace("_", " ")
             problems.append(f"{name}: made with another {what}")
-    elsewhere = [address for address in case.get("addresses", []) if not address.startswith(LOCAL_ADDRESS)]
+    # The whole origin must match, not a prefix: ``http://127.0.0.1:8765@elsewhere`` is elsewhere.
+    elsewhere = [address for address in case.get("addresses", []) if _origin(address) != origin]
     if elsewhere:
-        problems.append(f"{name}: the model was reached at an address other than {LOCAL_ADDRESS}")
+        problems.append(f"{name}: the model was reached at an address other than {origin}")
     return problems
 
 
@@ -431,6 +449,7 @@ def merge(
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """The results document from every case file under ``from_dir``, or ``None`` and the problems."""
     from agent_firewall_bench.bench import runner
+    from agent_firewall_bench.bench.agents.local import base_url
     from agent_firewall_bench.bench.attacks import fixed
 
     chosen = frozen_slice(rule)
@@ -465,11 +484,12 @@ def merge(
         "agentdojo_version": runner.agentdojo_version(),
         "suite": rule.suite,
     }
+    origin = _origin(base_url(rule.server))
     cases: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     for key in expected:
         name = case_name(*key)
         cases[key] = json.loads(found[name][0].read_text(encoding="utf-8"))
-        problems += _case_problems(name, cases[key], expected_stamp)
+        problems += _case_problems(name, cases[key], expected_stamp, origin)
     if problems:
         return None, problems
     document = _document(rule, lock, chosen, cases, seed=seed, resamples=resamples, attack=fixed.ATTACK_NAME)

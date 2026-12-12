@@ -283,8 +283,9 @@ def merge_shards(
     no slow or failed call and no hidden success. A void shard writes no file, so it shows up here as
     missing. Each file is also checked against its own case records and the committed core file
     (``record_problems``), so a summary that its cases do not give is refused. Any problem means
-    nothing is written and the README is left alone: a void shard is never silently dropped from a
-    merged result.
+    nothing is written and the README is left alone. Where a shard ran in more than one workflow
+    attempt, the newest copy that exists is used (``_latest_attempt``): a later attempt that was
+    void uploaded nothing, so it cannot be seen here.
     """
     problems: list[str] = []
     incoming: dict[str, dict[str, Any]] = {}
@@ -354,12 +355,31 @@ def _same(stored: Any, computed: Any) -> bool:
     return stored == json.loads(json.dumps(computed))
 
 
-def _expected_names(tier: str) -> list[str]:
-    def unused() -> Detector:  # pragma: no cover - only the names are read
+def _expected_rows(tier: str) -> list[Configuration]:
+    def unused() -> Detector:  # pragma: no cover - only the names and layers are read
         raise NotImplementedError
 
-    classifier = [configuration.name for configuration in configurations.classifier(unused)]
-    return classifier if tier == "classifier" else [c.name for c in configurations.core()] + classifier
+    classifier = configurations.classifier(unused)
+    return classifier if tier == "classifier" else configurations.core() + classifier
+
+
+def _expected_names(tier: str) -> list[str]:
+    return [configuration.name for configuration in _expected_rows(tier)]
+
+
+def _null_detector_problems(document: Mapping[str, Any]) -> list[str]:
+    """Runs of a row that has a detector but records ``None`` for its counts, as a row without one does."""
+    name = _file_name(document["suite"], document["tier"])
+    with_detector = {c.name for c in _expected_rows(document["tier"]) if c.detector is not None}
+    cells = document["cells"] if document["tier"] == "transfer" else [document]
+    return [
+        f"{name}: {row['name']}: a row with a detector has no detector counts"
+        for cell in cells
+        for row in cell["configurations"]
+        if row["name"] in with_detector
+        for run in (row, row.get("adaptive", {}))
+        if "detector" in run and run["detector"] is None
+    ]
 
 
 def record_problems(document: Mapping[str, Any], core: Mapping[str, Any]) -> list[str]:
@@ -418,7 +438,7 @@ def record_problems(document: Mapping[str, Any], core: Mapping[str, Any]) -> lis
                 report.attack_summary(records, reach, seed=seed, resamples=resamples),
             ):
                 problems.append(f"{where}, adaptive set: the summary is not what its records give")
-    return problems
+    return problems + _null_detector_problems(document)
 
 
 def _transfer_cell_problems(
@@ -620,7 +640,9 @@ def check(
     """Problems found; an empty list means the README and the committed results hold.
 
     Every committed file must hold detector counts with no slow call, and no hidden success (a pair
-    left out as not reached whose attack succeeded). With ``rerun`` the core tier and the pins
+    left out as not reached whose attack succeeded). Each committed classifier or transfer file is
+    checked against its own records and the committed core file, as the merge checks it
+    (``record_problems``). With ``rerun`` the core tier and the pins
     scenario run again; the adaptive search runs at ``budget`` tries (default: the frozen CI budget)
     and is compared with the committed records cut at that budget, leaving out the adaptive detector
     counts; the fresh run must have no slow call either.
@@ -630,6 +652,15 @@ def check(
     local = load_results(local_dir(results_dir))
     for document in committed + local:
         problems += detector_problems(document) + reach_problems(document)
+    cores = {document["suite"]: document for document in committed if document.get("tier") == TIER}
+    for document in committed:  # the classifier and transfer files get the merge's record check again
+        if document.get("tier") in ("classifier", "transfer"):
+            core = cores.get(document["suite"])
+            problems += (
+                record_problems(document, core)
+                if core is not None
+                else [f"{_file_name(document['suite'], document['tier'])}: no committed core file"]
+            )
     text = readme.read_text(encoding="utf-8")
     for name, block in blocks(results_dir).items():
         if name != report.RESULTS and not report.has_block(text, name):

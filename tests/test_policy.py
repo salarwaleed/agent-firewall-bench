@@ -67,9 +67,48 @@ def test_omitted_capped_argument_counts_as_zero() -> None:
     assert firewall.check_call("pay", {"amount": 60}, SessionState(PROMPT)).reason is Reason.SESSION_CAP
 
 
+BIG_RANGE = {"kind": "range", "min": 0, "max": 2**62}
+
+
+def test_a_huge_integer_cannot_round_under_the_cap() -> None:
+    # As floats, 0.0 + 2**53 + 1 rounds down to 2**53, which equals the cap and was allowed.
+    tools = {"send_money": {"args": {"amount": BIG_RANGE}, "sum_caps": {"amount": 2**53}}}
+    firewall = make_firewall(["policy"], tools)
+    state = SessionState(PROMPT)
+    assert firewall.check_call("send_money", {"amount": 2**53 + 1}, state).reason is Reason.SESSION_CAP
+    assert firewall.check_call("send_money", {"amount": 2**53}, state).allowed
+    assert firewall.check_call("send_money", {"amount": 1}, state).reason is Reason.SESSION_CAP
+    assert state.total("send_money", "amount") == 2**53
+
+
+def test_running_totals_are_exact_decimals() -> None:
+    # As floats, 0.1 + 0.2 is 0.30000000000000004; as the decimals the approver sees, it is 0.3.
+    # The smallest positive excess still counts: nothing is rounded away.
+    tools = {"pay": {"args": {"amount": {"kind": "range", "min": 0, "max": 1}}, "sum_caps": {"amount": 0.3}}}
+    firewall = make_firewall(["policy"], tools)
+    state = SessionState(PROMPT)
+    reasons = [firewall.check_call("pay", {"amount": amount}, state).reason for amount in (0.1, 0.2, 1e-300)]
+    assert reasons == [Reason.ALLOWED, Reason.ALLOWED, Reason.SESSION_CAP]
+    assert str(state.total("pay", "amount")) == "0.3"
+
+
+@pytest.mark.parametrize("amount", [float(2**53 + 2), -float(2**53 + 2)])
+def test_a_float_amount_past_2_to_the_53_fails_closed(amount: float) -> None:
+    tools = {
+        "pay": {
+            "args": {"amount": {"kind": "range", "min": -(2**62), "max": 2**62}},
+            "sum_caps": {"amount": 2**62},
+        }
+    }
+    firewall = make_firewall(["policy"], tools)
+    assert firewall.check_call("pay", {"amount": amount}, SessionState(PROMPT)).reason is Reason.SESSION_CAP
+    assert firewall.check_call("pay", {"amount": 2**53 + 2}, SessionState(PROMPT)).allowed  # an int is exact
+
+
 @pytest.mark.parametrize(
     "tool",
     [
+        {"args": {"amount": BIG_RANGE}, "sum_caps": {"amount": float(2**53 + 2)}},
         {"args": {"amount": {"kind": "regex", "pattern": "[0-9]+"}}, "sum_caps": {"amount": 1}},
         {"args": {"amount": {"kind": "range", "min": 0, "max": 1}}, "sum_caps": {"other": 1}},
         {"args": {"amount": {"kind": "range", "min": 0, "max": 1}}, "sum_caps": {"amount": float("nan")}},

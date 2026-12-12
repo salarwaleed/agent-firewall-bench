@@ -167,7 +167,8 @@ def test_classifier_tier_writes_its_own_file_and_latency(tmp_path: Path) -> None
     assert reproducing._model_timings(lambda: watch) is timed.timings_ms  # pyright: ignore[reportPrivateUsage]
     block = report.read_block(readme.read_text(encoding="utf-8"))
     assert "Table A, classifier tier: banking" in block and "not re-run in CI" in block
-    assert check(tmp_path, readme, rerun=False) == []
+    # check-readme checks a classifier file against its core file, as the merge does; none here.
+    assert check(tmp_path, readme, rerun=False) == ["banking-classifier.json: no committed core file"]
     # A real shard holds up against its own cases and a core run of the same tasks; only the
     # short test budget differs from the frozen one the merge expects.
     core = suite_results("banking", user_tasks=ONE_TASK, budget=2)

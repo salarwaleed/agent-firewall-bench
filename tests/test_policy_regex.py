@@ -32,6 +32,8 @@ def test_trailing_newline_blocked() -> None:
         "(a+)+$", "(a|aa)*", "(x{2})+", "((ab)*c)*", "(?:a*)*", "(a+)?b(c*)+", "(a+){2,}", "a)",
         # An optional part inside a repeated group backtracks the same way.
         "(a?a)+$", "(a?)+", r"(\w?\w)+x", "((ab)?)+", "(?:a?b)*", "(a??b)+",
+        # The engine skips a comment, and verbose mode skips spaces: each is (a+)+ to the engine.
+        "(a+)(?#gap)+$", "(?x)(a+) +$", "(?ix)(a+) +$", "(?x:(a+) +)$",
     ],
 )  # fmt: skip
 def test_nested_quantifier_pattern_refused_at_load(pattern: str) -> None:

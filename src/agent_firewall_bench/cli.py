@@ -208,7 +208,12 @@ def _local_model() -> tuple[Any, Any, Any, Any] | None:
     if not _classifier_ready():
         print("the classifier files are missing or do not match the lock; run `afb fetch-detector` first")
         return None
-    if not local.wait_for_server(rule.server, timeout_seconds=SERVER_WAIT_SECONDS):
+    try:
+        answered = local.wait_for_server(rule.server, timeout_seconds=SERVER_WAIT_SECONDS)
+    except local.LocalModelError as error:  # a redirect: not the server this harness started
+        print(error)
+        return None
+    if not answered:
         print(f"no model server at {local.base_url(rule.server)}; start `afb local-server` first")
         return None
     client = local.CappedClient(rule.server)

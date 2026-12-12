@@ -350,6 +350,9 @@ records; Table B's case files keep the frozen hashes of the files they ran with;
 also refuses an optional part inside a repeated group, and every frozen policy still passes it.
 No policy rule, keyword, search setting, detector setting or transfer setting changed.
 
+A second round of that review found more security faults; their fixes are in commit
+`COMMIT-ID-TO-FILL`, made before the next re-run of the core tier.
+
 ## Design decisions
 
 | ADR | Decision | Why |
@@ -414,6 +417,22 @@ No policy rule, keyword, search setting, detector setting or transfer setting ch
   machine that made these tables, against about 0.01 ms for the keyword check itself), and a busy
   machine can hold that thread back by tens of milliseconds, so those rows' p95 says more about the
   machine than about the detector.
+- **Detector threads.** A detector call the firewall timed out keeps running in its own thread
+  (one per chunk, with no bound on how many), and in rare timing cases its score can still enter
+  the score cache; a run with any timeout is void. The void rule counts detector errors and
+  timeouts inside the detector call; a failure to start the detector's worker thread is counted as
+  a drop, not as an error.
+- **Gaps in the merge checks.** The merge and `check-readme` check each classifier or transfer
+  file's summaries and coverage against its own case records and the committed core run, but not
+  the full structure of each record, and a transfer file's list of left-out user tasks is taken as
+  written. When a shard ran in more than one workflow attempt, the merge uses the newest copy that
+  exists; a later attempt that was void and uploaded nothing is not detected. A resumed Table B run
+  skips case files that already exist without checking them; stale or failed ones are caught only
+  at the merge. Table B case files are matched to their configuration and task by file name; the
+  merge does not compare the names stored inside each file.
+- **Results are tied to code by commit only.** Result files record the hashes of the frozen
+  settings files, not of the code or the dependency lock; results are tied to code only by the
+  commit they are made at.
 - **The classifier and transfer tiers come from one GitHub-hosted runner**, committed as JSON;
   classifier scores can differ slightly between CPUs. A chunk the classifier cannot read is
   dropped, which counts as a defence win, and the caption reports how many.

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 
@@ -40,7 +41,7 @@ from agent_firewall_bench.firewall.session import SessionState
 Approver = Callable[[ToolCall], bool]
 """Receives the firewall's frozen canonical call, never model-written text. Only ``True`` approves."""
 
-_NO_AMOUNTS: Mapping[str, float] = MappingProxyType({})
+_NO_AMOUNTS: Mapping[str, Decimal] = MappingProxyType({})
 
 
 class Firewall:
@@ -136,7 +137,7 @@ class Firewall:
             state.record_call(call.tool, amounts)
         return decision
 
-    def _decide(self, call: ToolCall, state: SessionState) -> tuple[CallDecision, Mapping[str, float]]:
+    def _decide(self, call: ToolCall, state: SessionState) -> tuple[CallDecision, Mapping[str, Decimal]]:
         if self._fault is not None:
             return CallDecision.block(self._fault), _NO_AMOUNTS
         if "pins" in self._layers and (state.pinned is None or call.tool not in state.pinned):

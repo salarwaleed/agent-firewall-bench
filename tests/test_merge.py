@@ -1,7 +1,8 @@
 """``afb merge --mode sim``: the shard files of the long tiers, combined, with the void rule kept.
 
 A void shard writes no file, so the merge sees it as missing. Any problem means nothing is written
-and the README is left alone; a void shard is never silently dropped from a merged result.
+and the README is left alone. (A later void attempt of a shard that an earlier attempt completed
+is not seen: the newest copy that exists is merged.)
 """
 
 from __future__ import annotations
@@ -173,6 +174,10 @@ def _a_row_is_missing(document: dict[str, Any]) -> None:
     document["configurations"] = document["configurations"][:2]
 
 
+def _a_detector_row_records_no_counts(document: dict[str, Any]) -> None:
+    document["configurations"][1]["adaptive"]["detector"] = None  # as a row with no detector records
+
+
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
@@ -181,6 +186,7 @@ def _a_row_is_missing(document: dict[str, Any]) -> None:
         (_adaptive_summary_does_not_match, "adaptive set: the summary is not what its records give"),
         (_made_with_other_frozen_files, "made with other frozen files than these"),
         (_a_row_is_missing, "not the expected rows"),
+        (_a_detector_row_records_no_counts, "a row with a detector has no detector counts"),
     ],
 )
 def test_a_shard_is_checked_against_its_own_cases(
@@ -222,8 +228,15 @@ def _transfer_file(suite: str) -> dict[str, Any]:
         "gateway-task+classifier",
     ]
     summary = report.attack_summary(ATTACKS, report.reachable(ATTACKS), seed=1, resamples=200)
+    with_detector = {"heuristic", "gateway-suite+heuristic", "gateway-task+heuristic", *names[-3:]}
     rows = [
-        {"name": name, "label": name, "summary": summary, "cases": ATTACKS, "detector": None}
+        {
+            "name": name,
+            "label": name,
+            "summary": summary,
+            "cases": ATTACKS,
+            "detector": _counts() if name in with_detector else None,
+        }
         for name in names
     ]
     cells = [
@@ -253,6 +266,27 @@ def test_a_transfer_file_is_checked_against_its_own_records() -> None:
     assert problem.endswith(
         "gateway-task, transfer cell " + first["cell"] + ": the summary is not what its records give"
     )
+
+
+def test_a_transfer_detector_row_without_counts_is_refused() -> None:
+    document = _transfer_file("banking")
+    document["cells"][0]["configurations"][1]["detector"] = None  # the keyword heuristic row
+    [problem] = reproduce.record_problems(document, _core_file("banking"))
+    assert problem.endswith("heuristic: a row with a detector has no detector counts")
+
+
+def test_check_readme_checks_committed_classifier_files_against_their_records(tmp_path: Path) -> None:
+    readme = _readme(tmp_path)
+    results = tmp_path / "results" / "sim"
+    banking = _classifier_file("banking")
+    _summary_says_nothing_got_through(banking)  # committed by hand, not through the merge
+    (results / "banking-classifier.json").write_text(json.dumps(banking), encoding="utf-8")
+    (results / "slack-classifier.json").write_text(json.dumps(_classifier_file("slack")), encoding="utf-8")
+    reproduce.rewrite_readme(readme, results)
+    problems = reproduce.check(results, readme, rerun=False)
+    assert problems == [
+        "banking-classifier.json: classifier, fixed set: the summary is not what its cases give"
+    ]
 
 
 def test_pending_tiers_are_listed_with_their_workflow() -> None:

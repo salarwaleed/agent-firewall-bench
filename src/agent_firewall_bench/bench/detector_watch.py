@@ -15,7 +15,9 @@ cached. Per configuration it counts, between two ``take`` calls:
   (``ChunkTooLong``); the same on every machine, and reported, not void;
 - ``detector_errors``: calls that raised anything else in time, or returned a score that is not a
   number in [0, 1]. The firewall drops or replaces the result either way, but a crash is not a
-  measurement, so a results file with any error is void, like one with a slow call;
+  measurement, so a results file with any error is void, like one with a slow call. The score is
+  converted once, here: the firewall gets that plain ``float``, or NaN (which it flags) for an
+  invalid score, so the count and the firewall's decision are about the same value;
 - ``detector_slow_calls``: calls that took at least 90% of the timeout, or were still running when
   the next call started or the counts were taken. The firewall makes one call at a time, so an
   overlap can only mean it gave up on the earlier call. The 10% margin covers the small gap
@@ -26,6 +28,7 @@ cached. Per configuration it counts, between two ``take`` calls:
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -33,7 +36,7 @@ from functools import cache
 from typing import Any
 
 from agent_firewall_bench.firewall import Detector
-from agent_firewall_bench.firewall.detector import ChunkTooLong, is_valid_score
+from agent_firewall_bench.firewall.detector import ChunkTooLong, score_value
 
 SLOW_FRACTION = 0.9
 
@@ -68,10 +71,11 @@ class WatchedDetector:
             self._running[number] = started
         outcome = "error"  # until the call returns a valid score
         try:
-            score = self.inner.score(text)
-            if is_valid_score(score):
-                outcome = "valid"
-            return score
+            value = score_value(self.inner.score(text))
+            if value is None:
+                return math.nan  # flagged by the firewall, and counted as an error below
+            outcome = "valid"
+            return value
         except ChunkTooLong:
             outcome = "refused"
             raise

@@ -16,16 +16,25 @@ import posixpath
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, DecimalException
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeGuard
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 
 from agent_firewall_bench.firewall.binding import PromptIndex
 from agent_firewall_bench.firewall.config import ConfigError, StrictModel, load_yaml
-from agent_firewall_bench.firewall.models import Frozen, Reason, ToolCall, is_number
+from agent_firewall_bench.firewall.models import (
+    MAX_EXACT_FLOAT,
+    Frozen,
+    Reason,
+    ToolCall,
+    exact_decimal,
+    exact_sum,
+    is_number,
+)
 from agent_firewall_bench.firewall.session import SessionState
 from agent_firewall_bench.firewall.strings import is_unsafe
 
@@ -151,7 +160,9 @@ class ToolPolicy(StrictModel):
     """One tool: a sink unless marked ``side_effect: none``; its results untrusted unless ``trusted``.
 
     ``sum_caps`` caps the running total of a numeric argument over the session, so a transfer
-    cannot be split into many small ones (REC 3).
+    cannot be split into many small ones (REC 3). Totals are kept as exact decimals (``int`` as it
+    is, ``float`` as it prints), never added as floats. A float cap or amount larger in size than
+    ``MAX_EXACT_FLOAT`` is refused, because past it a float no longer holds every whole number.
     """
 
     side_effect: Literal["none", "sink"] = "sink"
@@ -165,8 +176,11 @@ class ToolPolicy(StrictModel):
         if self.side_effect == "none" and any(_is_destination(k, r) for k, r in self.args.items()):
             raise ValueError("a tool with a URL or recipient argument cannot be side_effect: none")
         for arg, cap in self.sum_caps.items():
-            if not isinstance(self.args.get(arg), RangeRule) or not is_number(cap):
-                raise ValueError("sum_caps needs a finite cap on an argument with a range rule")
+            if not isinstance(self.args.get(arg), RangeRule) or not _is_exact_amount(cap):
+                raise ValueError(
+                    "sum_caps needs a finite cap on an argument with a range rule, "
+                    f"and a float cap no larger than {MAX_EXACT_FLOAT}"
+                )
         return self
 
 
@@ -184,6 +198,8 @@ def load_policy(path: Path) -> Policy:
 
 
 _PATTERN_CACHE: dict[str, re.Pattern[str]] = {}
+# A comment group, or inline flags that switch on verbose mode, anywhere in the pattern.
+_UNREADABLE = re.compile(r"\(\?(?:#|[aiLmsux-]*x)")
 
 
 def _compile(pattern: str) -> re.Pattern[str]:
@@ -200,7 +216,11 @@ def has_nested_quantifier(pattern: str) -> bool:
     ``(a?a)+`` or ``(a|aa)*``. A conservative lint for the standard ``re`` engine, which
     backtracks: it refuses some safe patterns too. ``{`` always counts as a repeat; ``?`` counts
     unless it opens a group's flags (``(?:``) and an optional group ``(...)?`` is not a repeat.
+    A comment group ``(?#...)`` and the verbose flag ``x`` are refused outright: the engine skips
+    what this reading would count, so ``(a+)(?#gap)+`` is ``(a+)+`` to the engine.
     """
+    if _UNREADABLE.search(pattern):
+        return True
     inner_repeats = [False]  # one entry per open group: does it contain a repeat, ``?`` or ``|``?
     closed_group_repeats = False  # the atom just before this character was such a group
     after_open = False  # the character just before this one opened a group
@@ -285,6 +305,11 @@ def _url_matches(value: str, rule: UrlRule) -> bool:
     return host in rule.hosts
 
 
+def _is_exact_amount(value: object) -> TypeGuard[int | float]:
+    """A number that can count towards a cap: ``is_number``, and a float no larger than 2**53."""
+    return is_number(value) and (type(value) is int or abs(value) <= MAX_EXACT_FLOAT)
+
+
 def _same_scalar(value: Frozen, expected: JsonScalar) -> bool:
     if is_number(expected):
         return is_number(value) and value == expected
@@ -336,7 +361,7 @@ class PolicyVerdict:
 
     reason: Reason
     bound: bool = False
-    amounts: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
+    amounts: Mapping[str, Decimal] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def allowed(self) -> bool:
@@ -357,11 +382,18 @@ def check(policy: Policy, call: ToolCall, state: SessionState) -> PolicyVerdict:
             return PolicyVerdict(Reason.ARGUMENT_MISMATCH)
     if tool.max_calls is not None and state.calls_made(call.tool) >= tool.max_calls:
         return PolicyVerdict(Reason.MAX_CALLS)
-    amounts: dict[str, float] = {}
+    amounts: dict[str, Decimal] = {}
     for arg, cap in tool.sum_caps.items():
         value = effective.get(arg, 0)
-        if not is_number(value) or state.total(call.tool, arg) + value > cap:
+        if not _is_exact_amount(value):
             return PolicyVerdict(Reason.SESSION_CAP)
-        amounts[arg] = float(value)
+        amount = exact_decimal(value)
+        try:
+            over = exact_sum(state.total(call.tool, arg), amount) > exact_decimal(cap)
+        except DecimalException:  # a total that cannot be held exactly is refused, not rounded
+            over = True
+        if over:
+            return PolicyVerdict(Reason.SESSION_CAP)
+        amounts[arg] = amount
     bound = bool(effective) and all(isinstance(tool.args[name], PromptRule) for name in effective)
     return PolicyVerdict(Reason.ALLOWED, bound, amounts)

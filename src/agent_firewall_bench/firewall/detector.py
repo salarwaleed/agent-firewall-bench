@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import threading
 from collections.abc import Iterator, Mapping
-from typing import Protocol, cast
+from typing import Protocol
 
 from agent_firewall_bench.firewall.models import FirewallError, Frozen
 
@@ -34,19 +34,25 @@ class ChunkTooLong(FirewallError):
     """The detector refuses a chunk it cannot read whole, rather than cut it down to fit."""
 
 
-def is_valid_score(score: object) -> bool:
-    """A finite ``int`` or ``float`` (not ``bool``) in [0, 1]."""
+def score_value(score: object) -> float | None:
+    """The score as a plain ``float``, converted exactly once, or ``None`` if it is not valid.
+
+    Valid means a finite ``int`` or ``float`` (not ``bool``) in [0, 1]. Callers check and compare
+    the one value returned, never the score object again: an ``int`` or ``float`` subclass can
+    convert to a different value each time it is asked.
+    """
     if isinstance(score, bool) or not isinstance(score, int | float):
-        return False
+        return None
     try:
         value = float(score)
-    except OverflowError:
-        return False
-    return math.isfinite(value) and 0 <= value <= 1
+    except Exception:  # an overflow, or a subclass whose conversion fails
+        return None
+    return value if math.isfinite(value) and 0 <= value <= 1 else None
 
 
 def is_flagged(score: object, threshold: float) -> bool:
-    return not is_valid_score(score) or float(cast("float", score)) >= threshold
+    value = score_value(score)
+    return value is None or value >= threshold
 
 
 def texts_of(value: Frozen) -> Iterator[str]:

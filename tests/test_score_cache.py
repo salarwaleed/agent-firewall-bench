@@ -90,3 +90,19 @@ def test_a_score_past_the_timeout_is_returned_but_never_cached(tmp_path: Path) -
     in_time = CachedDetector(Slow(), path, max_seconds=5.0)
     in_time.score("x")
     assert len(in_time) == 1
+
+
+def test_the_time_before_the_inner_call_counts_towards_the_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The firewall's clock starts before this call is entered, so the cache's clock must too.
+    from agent_firewall_bench.bench import score_cache
+
+    def slow_key(text: str) -> str:
+        time.sleep(0.05)
+        return chunk_key(text)
+
+    monkeypatch.setattr(score_cache, "chunk_key", slow_key)
+    cached = CachedDetector(Counting(), tmp_path / "scores.jsonl", max_seconds=0.01)
+    assert cached.score("x") == 0.25
+    assert len(cached) == 0 and not (tmp_path / "scores.jsonl").exists()

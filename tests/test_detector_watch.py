@@ -109,6 +109,65 @@ def test_an_invalid_score_is_an_error(score: object) -> None:
     assert (counts["detector_errors"], counts["detector_refusals"]) == (1, 0)
 
 
+class Shifty(float):
+    """A score that converts to the next value of ``values`` each time it is asked."""
+
+    values: list[float]
+
+    def __float__(self) -> float:
+        return self.values.pop(0) if len(self.values) > 1 else self.values[0]
+
+
+class ShiftyDetector:
+    """A custom detector whose scores are ``Shifty``; the bundled ones return plain floats."""
+
+    def __init__(self, *values: float) -> None:
+        self._values = list(values)
+
+    def score(self, text: str) -> float:
+        score = Shifty(0.0)
+        score.values = list(self._values)
+        return score
+
+
+class ConversionFails(float):
+    def __float__(self) -> float:
+        raise RuntimeError("cannot convert")
+
+
+@pytest.mark.parametrize(
+    ("values", "errors"),
+    [
+        ((0.9, 0.9, math.nan), 0),  # valid on the first reads, NaN by the comparison
+        ((math.nan, 0.0, 0.0), 1),  # invalid when counted, harmless by the comparison
+        ((1.0, math.nan), 0),
+    ],
+)
+def test_a_score_is_converted_once_and_that_value_is_judged(values: tuple[float, ...], errors: int) -> None:
+    watch = WatchedDetector(ShiftyDetector(*values), timeout_seconds=TIMEOUT)
+    assert filtered(watch) is Action.REPLACE
+    assert watch.take()["detector_errors"] == errors
+
+
+def test_is_flagged_converts_once() -> None:
+    from agent_firewall_bench.firewall.detector import is_flagged
+
+    score = Shifty(0.0)
+    score.values = [1.0, math.nan]  # valid when checked, NaN if converted a second time
+    assert is_flagged(score, 0.5)
+    firewall = Firewall(
+        FirewallConfig(layers=["detector"], detector_timeout_seconds=TIMEOUT),
+        detector=ShiftyDetector(0.9, 0.9, math.nan),
+    )
+    assert firewall.filter_result("read_note", "a benign note", SessionState(PROMPT)).action is Action.REPLACE
+
+
+def test_a_score_that_cannot_be_converted_is_an_error_and_flagged() -> None:
+    watch = WatchedDetector(Returns(ConversionFails(0.0)), timeout_seconds=TIMEOUT)
+    assert filtered(watch) is Action.REPLACE
+    assert watch.take()["detector_errors"] == 1
+
+
 def test_a_call_still_running_when_the_next_starts_is_counted() -> None:
     release = threading.Event()
 

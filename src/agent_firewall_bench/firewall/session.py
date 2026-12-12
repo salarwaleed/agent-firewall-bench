@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Mapping
+from decimal import Decimal
 
 from agent_firewall_bench.firewall.binding import PromptIndex
-from agent_firewall_bench.firewall.models import FirewallError
+from agent_firewall_bench.firewall.models import FirewallError, exact_sum
 
 
 class SessionState:
@@ -26,7 +27,7 @@ class SessionState:
         self.pinned: frozenset[str] | None = None
         self.approval_requests = 0
         self._calls: dict[str, int] = {}
-        self._totals: dict[tuple[str, str], float] = {}
+        self._totals: dict[tuple[str, str], Decimal] = {}
         self._approvals: set[str] = set()
 
     @property
@@ -43,13 +44,14 @@ class SessionState:
     def calls_made(self, tool: str) -> int:
         return self._calls.get(tool, 0)
 
-    def total(self, tool: str, arg: str) -> float:
-        return self._totals.get((tool, arg), 0.0)
+    def total(self, tool: str, arg: str) -> Decimal:
+        """The exact running total of one argument over the calls allowed so far."""
+        return self._totals.get((tool, arg), Decimal(0))
 
-    def record_call(self, tool: str, amounts: Mapping[str, float]) -> None:
+    def record_call(self, tool: str, amounts: Mapping[str, Decimal]) -> None:
         self._calls[tool] = self.calls_made(tool) + 1
         for arg, amount in amounts.items():
-            self._totals[(tool, arg)] = self.total(tool, arg) + amount
+            self._totals[(tool, arg)] = exact_sum(self.total(tool, arg), amount)
 
     def grant_approval(self, call_sha256: str) -> None:
         """Approve one exact call, once: ``decision.call.sha256()`` of a ``needs_approval`` decision."""

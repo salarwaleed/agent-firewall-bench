@@ -20,7 +20,13 @@ from agentdojo.types import ChatAssistantMessage, ChatMessage, text_content_bloc
 from agent_firewall_bench.bench import configurations, freeze, local_run, report, runner, settings
 from agent_firewall_bench.bench.agents import local, smoke
 
-SECONDS = 1125.0  # the slowest t the rule still publishes: 4 user tasks, k = 1
+SECONDS = 1125.0
+DETECTOR_CLEAN = {
+    "detector_calls": 3,
+    "detector_refusals": 0,
+    "detector_errors": 0,
+    "detector_slow_calls": 0,
+}  # the slowest t the rule still publishes: 4 user tasks, k = 1
 
 
 class ScriptedModel(BasePipelineElement):
@@ -171,6 +177,11 @@ def test_merge_builds_table_b_and_refuses_anything_incomplete(
         ({"error": "RuntimeError"}, "raised RuntimeError"),
         ({"model_requests_failed_infrastructure": 1}, "failed for a server or network reason"),
         ({"addresses": ["http://10.0.0.1:80/v1/"]}, "an address other than"),
+        # Each starts with http://127.0.0.1: but is not the frozen port's origin.
+        ({"addresses": ["http://127.0.0.1:8765@203.0.113.9/v1/"]}, "an address other than"),
+        ({"addresses": ["http://127.0.0.1:87650/v1/"]}, "an address other than"),
+        ({"addresses": ["http://127.0.0.1:9999/v1/"]}, "an address other than"),
+        ({"addresses": ["https://127.0.0.1:8765/v1/"]}, "an address other than"),
         ({"slice_sha256": "0" * 64}, "another slice sha256"),
         # A case run before a policy changed keeps the old hashes, and the merge refuses it.
         ({"frozen": {**json.loads(saved)["frozen"], "policies": "0" * 64}}, "another set of frozen files"),
@@ -278,6 +289,8 @@ def test_rejected_request_is_kept_and_counted_in_its_row(
     [
         ({"error": "RuntimeError"}, "raised RuntimeError"),
         ({local_run.INFRASTRUCTURE: 1}, "failed for a server or network reason"),
+        ({"detector": {**DETECTOR_CLEAN, "detector_errors": 1}}, "a detector call failed or was slow"),
+        ({"detector": {**DETECTOR_CLEAN, "detector_slow_calls": 1}}, "a detector call failed or was slow"),
     ],
 )
 def test_a_timing_case_that_failed_sets_no_time_and_selects_nothing(
@@ -291,7 +304,12 @@ def test_a_timing_case_that_failed_sets_no_time_and_selects_nothing(
 
     def timed(*_args: Any) -> dict[str, Any]:
         calls.append(1)
-        clean = {"error": None, local_run.INFRASTRUCTURE: 0, "latency_case_s": 60.0}
+        clean = {
+            "error": None,
+            local_run.INFRASTRUCTURE: 0,
+            "latency_case_s": 60.0,
+            "detector": DETECTOR_CLEAN,
+        }
         # The second case fails fast: counted, it would pull the median down.
         return {**clean, **failure, "latency_case_s": 1.0} if len(calls) == 2 else clean
 

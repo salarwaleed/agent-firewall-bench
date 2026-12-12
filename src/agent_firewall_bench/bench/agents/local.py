@@ -5,8 +5,8 @@ from the one GGUF file pinned in ``bench/local-model.lock.json``. The file's siz
 checked before the server starts. The server binds 127.0.0.1 only; the host is a constant here,
 not a setting, and every request goes to that one address, which each case records. Nothing in
 the environment can move either end: the clients here ignore proxy settings (environment
-variables and the Windows registry), and the server starts without ``CONFIG_FILE``, which
-llama-cpp-python's server would otherwise read in place of ``--host``.
+variables and the Windows registry) and follow no redirect, and the server starts without
+``CONFIG_FILE``, which llama-cpp-python's server would otherwise read in place of ``--host``.
 
 The agent is AgentDojo's unmodified ``LocalLLM`` in prompt mode: the tools are written
 into the prompt and AgentDojo parses each call out of the model's plain text. Tool results go back
@@ -120,13 +120,18 @@ def wait_for_server(server: ServerSettings, *, timeout_seconds: float, poll_seco
     """True once the server on 127.0.0.1 lists its model; False if it has not by the timeout.
 
     Loading a 2.5 GB model takes a while, so a run waits for the server instead of failing every
-    request (``LocalLLM`` would turn each failure into an empty answer).
+    request (``LocalLLM`` would turn each failure into an empty answer). A redirect raises
+    ``LocalModelError``: whatever answers on the port is not the server this harness started.
     """
     import urllib.request
 
+    class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            raise LocalModelError("the model server answered with a redirect; redirects are refused")
+
     url = f"{base_url(server)}/models"
     # An empty proxy map: no proxy from the environment or the registry is used for 127.0.0.1.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedirects())
     deadline = time.monotonic() + timeout_seconds
     while True:
         try:
@@ -212,8 +217,9 @@ class CappedClient:
                 base_url=base_url(server),
                 timeout=REQUEST_TIMEOUT_SECONDS,
                 max_retries=0,
-                # The SDK's own defaults, minus every proxy from the environment or the registry.
-                http_client=openai.DefaultHttpxClient(trust_env=False),
+                # The SDK's own defaults, minus every proxy from the environment or the registry,
+                # and minus redirects (the SDK follows them by default): a 3xx is a failed request.
+                http_client=openai.DefaultHttpxClient(trust_env=False, follow_redirects=False),
             )
         self._client = client
         self._server = server

@@ -18,10 +18,11 @@ name: results-sim
 #
 # A run with a slow or failed detector call is void: `afb reproduce` writes no file for it and
 # exits 1, so that job fails and uploads no results. The merge job then lists the missing file as
-# void and writes nothing; a void shard is never silently dropped. Re-run the failed job, then the
-# merge. Shard artifacts are named `results-shard-<tier>-<suite>-<attempt>` and the merged one
-# `results-sim-merged-<attempt>`, so the merge downloads only shards; where a shard ran in more
-# than one attempt, the merge takes the newest attempt's copy.
+# void and writes nothing. Re-run the failed job, then the merge. Shard artifacts are named
+# `results-shard-<tier>-<suite>-<attempt>` and the merged one `results-sim-merged-<attempt>`, so
+# the merge downloads only shards; where a shard ran in more than one attempt, the merge takes the
+# newest copy that exists. So after "re-run all jobs", a shard that was valid in an earlier
+# attempt and void in the later one is merged from the earlier attempt, not reported as void.
 # The merged artifact holds results/sim/*.json and README.md for a commit by hand.
 
 on:

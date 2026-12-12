@@ -7,8 +7,9 @@ reads it. Only finite scores in [0, 1] are kept; a raise or an odd score is neve
 firewall's fail-closed rule still sees it next time.
 
 The cache sits inside the firewall's timed call and cannot see the firewall give up. So it times
-the call itself: a score that took ``max_seconds`` or longer, the firewall's timeout, is returned
-but not kept, and a later call scores the chunk again. The thread of a call the firewall gave up
+the call itself, from the moment it is entered (the key hash and the lock wait included): a score
+that took ``max_seconds`` or longer, the firewall's timeout, is returned but not kept, and a later
+call scores the chunk again. The thread of a call the firewall gave up
 on still runs to the end (Python cannot stop it); a run with such a call is void anyway
 (``bench.detector_watch``).
 
@@ -62,6 +63,7 @@ class CachedDetector:
         return len(self._scores)
 
     def score(self, text: str) -> float:
+        started = time.perf_counter_ns()  # before the hash and the lock: the firewall's clock counts both
         key = chunk_key(text)
         with self._lock:
             cached = self._scores.get(key)
@@ -69,7 +71,6 @@ class CachedDetector:
                 self.hits += 1
                 return cached
             self.misses += 1
-        started = time.perf_counter_ns()
         score = self.inner.score(text)
         late = self._max_ns is not None and time.perf_counter_ns() - started >= self._max_ns
         if _valid(score) and not late:

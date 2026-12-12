@@ -3,7 +3,9 @@ reply cap. Nothing here starts a server or imports agentdojo."""
 
 from __future__ import annotations
 
+import io
 import tomllib
+from http.client import HTTPMessage
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -145,6 +147,7 @@ def test_model_client_ignores_proxy_settings(
     http_client = kwargs["http_client"]
     try:
         assert http_client.trust_env is False  # environment and registry proxies are never read
+        assert http_client.follow_redirects is False  # a 3xx is a failed request, not a new address
     finally:
         http_client.close()
 
@@ -183,6 +186,11 @@ def test_server_wait_ignores_proxy_settings(
     proxy_handlers = [handler for handler in handlers if isinstance(handler, urllib.request.ProxyHandler)]
     assert len(proxy_handlers) == 1
     assert vars(proxy_handlers[0])["proxies"] == {}
+    # A redirect handler that refuses, in place of the default one that follows.
+    [redirects] = [handler for handler in handlers if isinstance(handler, urllib.request.HTTPRedirectHandler)]
+    with pytest.raises(local.LocalModelError, match="redirect"):
+        request = urllib.request.Request(local.base_url(rule.server))  # noqa: S310  # never opened
+        redirects.redirect_request(request, io.BytesIO(), 302, "Found", HTTPMessage(), "http://127.0.0.1:1/")
 
 
 def test_server_starts_without_config_file(

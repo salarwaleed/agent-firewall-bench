@@ -171,3 +171,35 @@ def test_caption_says_which_rows_were_searched() -> None:
     )
     limitations = " ".join(_limitations(_readme()).split())
     assert "No attack here searches for a different tool route through the policy." in limitations
+
+
+def _section(readme: str, title: str) -> str:
+    return " ".join(readme.split(f"## {title}", 1)[1].split("\n## ", 1)[0].split())
+
+
+def test_the_rerun_claim_says_what_ci_does_not_rerun() -> None:
+    from agent_firewall_bench.bench import settings
+
+    search = settings.load_search()
+    reproduce = _section(_readme(), "Reproduce")
+    assert f"runs the adaptive search for its first {search.ci_budget} tries per case only" in reproduce
+    assert f"Tries {search.ci_budget + 1} to {search.budget} are checked only against" in reproduce
+    assert "the adaptive detector counts, which depend on the number of tries, are not compared" in reproduce
+    assert f"`--budget {search.budget}` to re-run every try" in reproduce
+
+
+def test_what_the_policy_and_keyword_authors_had_seen_is_disclosed() -> None:
+    readme = _readme()
+    limitations = " ".join(_limitations(readme).split())
+    assert "running one injection task's reference route once" in limitations
+    assert "AgentDojo's built-in attack templates" in limitations
+    assert '"written before any attack string was fetched"; that holds only for this' in limitations
+    assert "(what their author had seen before is in Known limitations)" in _section(
+        readme, "How the numbers are kept honest"
+    )
+    heuristic = (ROOT / "src" / "agent_firewall_bench" / "firewall" / "heuristic.py").read_text(
+        encoding="utf-8"
+    )
+    docstring = " ".join(heuristic.split('"""', 2)[1].split())
+    assert "before this repository's code fetches any attack string" in docstring
+    assert "Known limitations says what its author had seen before" in docstring
