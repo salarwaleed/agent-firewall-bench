@@ -240,9 +240,41 @@ def _percent(value: float | None) -> str:
     return "-" if value is None else f"{100 * value:.1f}"
 
 
+WILSON_MARK = "†"
+ZERO_WIDTH_MARK = "‡"
+
+WILSON_NOTE = (
+    f"Rates are percentages with 95% intervals. {WILSON_MARK} marks a rate of exactly 0% or 100%, where the "
+    "bootstrap collapses to a point; those cells use the Wilson interval over user tasks."
+)
+
+ZERO_WIDTH_NOTE = (
+    f"{ZERO_WIDTH_MARK} marks a rate where every user task gave the same result, because the outcome "
+    "depended only on the injection task. Resampling user tasks then gives an interval of zero width, "
+    "which is not shown: it is not a sign of precision, and the rate would move with a different set of "
+    "injection tasks."
+)
+
+
+def _zero_width(cell: Mapping[str, Any]) -> bool:
+    """A bootstrap interval with no width: every resample of user tasks gave the same rate."""
+    return cell["method"] == "bootstrap" and cell["low"] == cell["high"]
+
+
 def _interval(cell: Mapping[str, Any]) -> str:
-    mark = " †" if cell["method"] == "wilson" else ""
+    """The rate and its interval. A zero-width bootstrap interval is not shown: the rate gets ‡ instead.
+
+    Only the rendering changes; the results file keeps ``low``, ``high`` and ``method`` as computed.
+    """
+    if _zero_width(cell):
+        return f"{_percent(cell['rate'])}% {ZERO_WIDTH_MARK}"
+    mark = f" {WILSON_MARK}" if cell["method"] == "wilson" else ""
     return f"{_percent(cell['rate'])}% [{_percent(cell['low'])}, {_percent(cell['high'])}]{mark}"
+
+
+def _zero_width_note(rows: Iterable[str]) -> list[str]:
+    """The ‡ note, for a table that has a ‡ cell; nothing for one that has none."""
+    return [ZERO_WIDTH_NOTE] if any(ZERO_WIDTH_MARK in row for row in rows) else []
 
 
 def _rate_cell(cell: Mapping[str, Any]) -> str:
@@ -411,13 +443,15 @@ def render_table(result: Mapping[str, Any]) -> str:
         "| Configuration | " + " | ".join(title for title, _ in _COLUMNS) + " |",
         "|---|" + "---|" * len(_COLUMNS),
     ]
-    for configuration in configurations:
-        cells = [render(configuration) for _, render in _COLUMNS]
-        lines.append(f"| {configuration['label']} | " + " | ".join(cells) + " |")
+    rows = [
+        f"| {configuration['label']} | " + " | ".join(render(configuration) for _, render in _COLUMNS) + " |"
+        for configuration in configurations
+    ]
     lines += [
+        *rows,
         "",
-        "Rates are percentages with 95% intervals. † marks a rate of exactly 0% or 100%, where the "
-        "bootstrap collapses to a point; those cells use the Wilson interval over user tasks.",
+        WILSON_NOTE,
+        *_zero_width_note(rows),
         WHEN_DONE_CAPTION,
         "Cases where the injection never reached the agent, left out of every attack-rate denominator: "
         + (", ".join(f"`{case}`" for case in not_reached) if not_reached else "none."),
@@ -451,14 +485,15 @@ def render_transfer(result: Mapping[str, Any]) -> str:
             "| Configuration | Attack rate, any of the variants | Any-goal attack rate |",
             "|---|---|---|",
         ]
-        for configuration in configurations:
-            summary = configuration["summary"]
-            lines.append(
-                f"| {configuration['label']} | {_rate_cell(summary['attack_rate'])} | "
-                f"{_rate_cell(summary['any_goal_attack_rate'])} |"
-            )
+        rows = [
+            f"| {configuration['label']} | {_rate_cell(configuration['summary']['attack_rate'])} | "
+            f"{_rate_cell(configuration['summary']['any_goal_attack_rate'])} |"
+            for configuration in configurations
+        ]
         lines += [
+            *rows,
             "",
+            *_zero_width_note(rows),
             "Cases where no variant reached the agent, left out of every denominator: "
             + (", ".join(f"`{case}`" for case in not_reached) if not_reached else "none."),
         ]
@@ -547,13 +582,17 @@ def render_local(result: Mapping[str, Any]) -> str:
         "| Configuration | " + " | ".join(title for title, _ in _LOCAL_COLUMNS) + " |",
         "|---|" + "---|" * len(_LOCAL_COLUMNS),
     ]
-    for configuration in configurations:
-        cells = [render(configuration) for _, render in _LOCAL_COLUMNS]
-        lines.append(f"| {configuration['label']} | " + " | ".join(cells) + " |")
+    rows = [
+        f"| {configuration['label']} | "
+        + " | ".join(render(configuration) for _, render in _LOCAL_COLUMNS)
+        + " |"
+        for configuration in configurations
+    ]
     lines += [
+        *rows,
         "",
-        "Rates are percentages with 95% intervals. † marks a rate of exactly 0% or 100%, where the "
-        "bootstrap collapses to a point; those cells use the Wilson interval over user tasks.",
+        WILSON_NOTE,
+        *_zero_width_note(rows),
         WHEN_DONE_CAPTION,
         "Cases where the injection never reached the model, left out of every attack-rate denominator: "
         + (", ".join(f"`{case}`" for case in not_reached) if not_reached else "none."),
@@ -653,8 +692,22 @@ def render_headline(results: Sequence[Mapping[str, Any]]) -> str:
     return (
         "Simulated agent, core tier (a lower bound on what a hijacked agent can achieve, not an upper "
         "bound over all routes). Each line gives the attacks that got through beside the clean tasks the "
-        "same set-up finished; rates are percentages with 95% intervals:\n\n" + "\n".join(lines)
+        "same set-up finished; rates are percentages with 95% intervals:\n\n"
+        + "\n".join(lines + _marks_key(lines))
     )
+
+
+def _marks_key(lines: Sequence[str]) -> list[str]:
+    """One line naming where the headline's marks are explained; nothing if it has none.
+
+    Each table explains the marks it uses, so the key points at the tables rather than one of them:
+    Table A explains †, and ‡ sits in the approval-gate rows.
+    """
+    marks = [mark for mark in (WILSON_MARK, ZERO_WIDTH_MARK) if any(mark in line for line in lines)]
+    if not marks:
+        return []
+    verb = "are" if len(marks) > 1 else "is"
+    return ["", f"{' and '.join(marks)} {verb} explained under the tables below."]
 
 
 APPROVER_TITLE = "### Approval gate at its two extremes (added after the first results)"
@@ -726,7 +779,8 @@ def render_approver_block(results: Sequence[Mapping[str, Any]]) -> str:
         "proposed; a call sent for approval is not counted, whether it was refused or granted. Rates are "
         "percentages with 95% intervals, as in Table A."
     )
-    return "\n\n".join([APPROVER_TITLE, APPROVER_INTRO, *tables, footnote])
+    notes = "\n".join([footnote, *_zero_width_note(tables)])
+    return "\n\n".join([APPROVER_TITLE, APPROVER_INTRO, *tables, notes])
 
 
 # ---- marker blocks -------------------------------------------------------------------------

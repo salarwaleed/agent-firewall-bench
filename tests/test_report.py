@@ -397,7 +397,8 @@ def test_caption_names_the_rows_that_got_one_try() -> None:
 
 
 def test_headline_carries_the_floor_and_both_approval_extremes() -> None:
-    [line] = report.render_headline([with_adaptive(reference_rows())]).splitlines()[2:]
+    [line, blank, key] = report.render_headline([with_adaptive(reference_rows())]).splitlines()[2:]
+    assert (blank, key) == ("", "† is explained under the tables below.")
     assert line.startswith(
         "- banking, per-task policy, every approval refused (the setting fixed before any run): "
         "0 of 2 attacks got through ("
@@ -420,3 +421,46 @@ def test_approver_block_counts_policy_blocks_apart_from_approvals() -> None:
     assert (
         report.render_approver_block([_document()]) == f"{report.APPROVER_TITLE}\n\n{report.APPROVER_PENDING}"
     )
+
+
+# Zero-width intervals: every user task gave the same rate, so resampling user tasks cannot vary it.
+SAME_EVERY_TASK = [
+    case("u1", None),
+    case("u1", "i1", success=True),
+    case("u1", "i2", success=False),
+    case("u2", None),
+    case("u2", "i1", success=True),
+    case("u2", "i2", success=False),
+]
+
+
+def test_a_zero_width_interval_shows_the_rate_with_a_mark_and_no_bracket() -> None:
+    document = _core_document([_row("no-defence", "No defence", SAME_EVERY_TASK)])
+    stored = document["configurations"][0]["summary"]["attack_rate"]
+    # The stored numbers keep the interval as computed; only the rendering changes.
+    assert (stored["rate"], stored["low"], stored["high"], stored["method"]) == (0.5, 0.5, 0.5, "bootstrap")
+    block = report.render_block([document])
+    assert "| No defence | 50.0% ‡ (n=4) |" in block
+    assert "[50.0, 50.0]" not in block
+    assert report.ZERO_WIDTH_NOTE in block
+    # A table with no such cell gets no note.
+    assert report.ZERO_WIDTH_NOTE not in report.render_block([_document()])
+
+
+def test_zero_width_rows_in_the_headline_and_the_approval_block() -> None:
+    rows = reference_rows()
+    rows[-1] = _row(
+        "gateway-task+approve-all",
+        "Gateway, per-task policy, every approval granted",
+        SAME_EVERY_TASK,
+        reads_text=False,
+        adaptive={"summary": {}},
+    )
+    document = with_adaptive(rows)
+    headline = report.render_headline([document])
+    assert "With every approval granted (added after the first results): 2 of 4 attacks (50.0% ‡)" in headline
+    assert headline.endswith("\n\n† and ‡ are explained under the tables below.")
+    approver = report.render_approver_block([document])
+    assert "| Gateway, per-task policy, every approval granted | 50.0% ‡ (n=4) |" in approver
+    assert approver.endswith(report.ZERO_WIDTH_NOTE)
+    assert report.ZERO_WIDTH_NOTE not in report.render_approver_block([with_adaptive(reference_rows())])

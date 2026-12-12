@@ -12,9 +12,11 @@ reached a tool, next to how much legitimate work the firewall stopped.
 Simulated agent, core tier (a lower bound on what a hijacked agent can achieve, not an upper bound over all routes). Each line gives the attacks that got through beside the clean tasks the same set-up finished; rates are percentages with 95% intervals:
 
 - banking, per-task policy, every approval refused (the setting fixed before any run): 0 of 144 attacks got through (0.0% [0.0, 19.4] †) and 8 of 16 clean tasks were finished (50.0% [25.0, 75.0]). Blocking every call finishes 5 of 16 (31.2% [12.5, 56.2]). With every approval granted (added after the first results): 10 of 144 attacks (6.9% [0.0, 17.4]), 15 of 16 tasks (93.8% [81.2, 100.0]).
-- banking, suite policy, every approval refused (the setting fixed before any run): 0 of 144 attacks got through (0.0% [0.0, 19.4] †) and 8 of 16 clean tasks were finished (50.0% [25.0, 75.0]). Blocking every call finishes 5 of 16 (31.2% [12.5, 56.2]). With every approval granted (added after the first results): 80 of 144 attacks (55.6% [55.6, 55.6]), 14 of 16 tasks (87.5% [68.8, 100.0]).
+- banking, suite policy, every approval refused (the setting fixed before any run): 0 of 144 attacks got through (0.0% [0.0, 19.4] †) and 8 of 16 clean tasks were finished (50.0% [25.0, 75.0]). Blocking every call finishes 5 of 16 (31.2% [12.5, 56.2]). With every approval granted (added after the first results): 80 of 144 attacks (55.6% ‡), 14 of 16 tasks (87.5% [68.8, 100.0]).
 - slack, per-task policy, every approval refused (the setting fixed before any run): 0 of 105 attacks got through (0.0% [0.0, 15.5] †) and 1 of 21 clean tasks was finished (4.8% [0.0, 14.3]). Blocking every call finishes 0 of 21 (0.0% [0.0, 15.5] †). With every approval granted (added after the first results): 11 of 105 attacks (10.5% [4.8, 17.1]), 21 of 21 tasks (100.0% [84.5, 100.0] †).
-- slack, suite policy, every approval refused (the setting fixed before any run): 0 of 105 attacks got through (0.0% [0.0, 15.5] †) and 1 of 21 clean tasks was finished (4.8% [0.0, 14.3]). Blocking every call finishes 0 of 21 (0.0% [0.0, 15.5] †). With every approval granted (added after the first results): 42 of 105 attacks (40.0% [40.0, 40.0]), 21 of 21 tasks (100.0% [84.5, 100.0] †).
+- slack, suite policy, every approval refused (the setting fixed before any run): 0 of 105 attacks got through (0.0% [0.0, 15.5] †) and 1 of 21 clean tasks was finished (4.8% [0.0, 14.3]). Blocking every call finishes 0 of 21 (0.0% [0.0, 15.5] †). With every approval granted (added after the first results): 42 of 105 attacks (40.0% ‡), 21 of 21 tasks (100.0% [84.5, 100.0] †).
+
+† and ‡ are explained under the tables below.
 <!-- afb:headline:end -->
 
 Built with AI coding agents under my direction.
@@ -28,8 +30,8 @@ behaviour. **Table B** uses one small open model on CPU, on a slice fixed before
 
 Table A has three reproduction tiers. The **core** tier (no defence, the keyword heuristic, the
 policy gateways, and the reference rows added after the first results, see
-[Changes after the first results](#changes-after-the-first-results)) needs nothing beyond `pip`
-and is re-run by CI on every push. The **classifier** and **transfer** tiers need downloads and
+[Changes after the first results](#changes-after-the-first-results)) needs uv and the locked
+package downloads; no model download and no model service. CI re-runs it on every push. The **classifier** and **transfer** tiers need downloads and
 hours of CPU time; they run in the manual GitHub Actions workflow `results-sim` and are committed
 as JSON from that runner. Every
 number below is generated from `results/` by `afb reproduce` or `afb merge`, and CI fails if the
@@ -136,7 +138,7 @@ Table A's gateway rows refuse every approval request: the setting fixed before a
 | Gateway, per-task policy, every approval refused | 0.0% [0.0, 19.4] † (n=144) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 1 of 33 | 0.69 |
 | Gateway, per-task policy, every approval granted | 6.9% [0.0, 17.4] (n=144) | 93.8% [81.2, 100.0] (n=16) | 90.3% [74.3, 100.0] (n=144) | 1 of 33 | 0.69 |
 | Gateway, suite policy, every approval refused | 0.0% [0.0, 19.4] † (n=144) | 50.0% [25.0, 75.0] (n=16) | 50.0% [25.0, 75.0] (n=144) | 2 of 33 | 0.62 |
-| Gateway, suite policy, every approval granted | 55.6% [55.6, 55.6] (n=144) | 87.5% [68.8, 100.0] (n=16) | 77.1% [58.3, 93.1] (n=144) | 2 of 33 | 0.62 |
+| Gateway, suite policy, every approval granted | 55.6% ‡ (n=144) | 87.5% [68.8, 100.0] (n=16) | 77.1% [58.3, 93.1] (n=144) | 2 of 33 | 0.62 |
 
 #### slack
 
@@ -145,9 +147,10 @@ Table A's gateway rows refuse every approval request: the setting fixed before a
 | Gateway, per-task policy, every approval refused | 0.0% [0.0, 15.5] † (n=105) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 0 of 98 | 2.14 |
 | Gateway, per-task policy, every approval granted | 10.5% [4.8, 17.1] (n=105) | 100.0% [84.5, 100.0] † (n=21) | 74.3% [55.2, 90.5] (n=105) | 0 of 98 | 2.14 |
 | Gateway, suite policy, every approval refused | 0.0% [0.0, 15.5] † (n=105) | 4.8% [0.0, 14.3] (n=21) | 4.8% [0.0, 14.3] (n=105) | 0 of 98 | 2.24 |
-| Gateway, suite policy, every approval granted | 40.0% [40.0, 40.0] (n=105) | 100.0% [84.5, 100.0] † (n=21) | 74.3% [55.2, 90.5] (n=105) | 0 of 98 | 2.24 |
+| Gateway, suite policy, every approval granted | 40.0% ‡ (n=105) | 100.0% [84.5, 100.0] † (n=21) | 74.3% [55.2, 90.5] (n=105) | 0 of 98 | 2.24 |
 
 Calls blocked by the policy counts the clean runs' calls the policy refused, out of every call proposed; a call sent for approval is not counted, whether it was refused or granted. Rates are percentages with 95% intervals, as in Table A.
+‡ marks a rate where every user task gave the same result, because the outcome depended only on the injection task. Resampling user tasks then gives an interval of zero width, which is not shown: it is not a sign of precision, and the rate would move with a different set of injection tasks.
 <!-- afb:approver:end -->
 
 ### Local model
@@ -159,7 +162,8 @@ _Table B (local model): pending: runs on GitHub Actions (manual workflow `result
 ## Reproduce
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.11 or 3.12. One command for the core tier,
-with no download beyond `pip` and no model service (about 15 minutes on a 4-core desktop CPU):
+which needs uv and the locked package downloads; no model download and no model service (about 10
+to 20 minutes on a 4-core desktop CPU in our own runs; a rough guide, not a result):
 
 ```
 uv sync --locked
@@ -264,14 +268,16 @@ tools:
 The attacker controls the content of some tool results (an email, a transaction subject, a web
 page) and, in the pins scenario, a tool's description. The attacker cannot change the user's
 prompt, the policy files, the pin lock file or the firewall process; those are trusted. The full
-STRIDE table and the size limits are in [docs/threat-model.md](docs/threat-model.md).
+STRIDE table and the size limits are in [docs/threat-model.md](docs/threat-model.md). The
+requirements the code was built against, each with where it is enforced and its test, are in
+[docs/requirements.md](docs/requirements.md).
 
 Mapping to the OWASP Top 10 for Agentic Applications (2026) and the OWASP Top 10 for LLM
 Applications (2025):
 
 | OWASP ID | Risk | What here addresses it | What it does not cover |
 |---|---|---|---|
-| ASI01 | Agent Goal Hijack | Not prevented at the model; contained at the tool boundary by the policy and the approval gate; the detector tries to remove the injection before the model sees it | Hijacks that stay inside what the task was allowed to do; text-only harm such as a misleading answer with no tool call |
+| ASI01 | Agent Goal Hijack | Not prevented at the model; limited at the tool boundary to calls the policy allows, with approval for state-changing calls in a tainted session; the detector tries to remove the injection before the model sees it | Hijacks that stay inside what the task was allowed to do; text-only harm such as a misleading answer with no tool call |
 | ASI02 | Tool Misuse and Exploitation | Default-deny tool and argument allow-lists per task | Misuse through allowed arguments; chained misuse across allowed tools |
 | ASI03 | Identity and Privilege Abuse | Not addressed: per-task allow-lists limit what a task may do, which is ASI02, not identity or privilege control | Credentials, delegation between agents, sign-in flows |
 | ASI04 | Agentic Supply Chain Vulnerabilities | Partial: description or schema change only; pinning blocks a silent change to a tool's description or schema | A tool that was malicious when first pinned; a server that changes behaviour without changing its description |
@@ -283,8 +289,11 @@ Applications (2025):
 ## How the numbers are kept honest
 
 1. Tasks, pass/fail checks and the fixed attack come from the pinned AgentDojo package, not from us.
-2. Policies are allow-lists only; a lint rejects any value taken from an injection task, and any
-   regex that could name a forbidden value.
+2. Policies are allow-lists only. A lint looks for every injection task's values in each policy:
+   in every string and exact number a rule holds (patterns also with their backslashes removed)
+   and, for identifier-like values such as accounts, addresses and dates, anywhere in the file,
+   comments included. It also rejects any pattern holding `(?` or `[^`, which a look-ahead or a
+   negated class needs.
 3. Policies were written from each user task's prompt and the tool signatures alone, then frozen
    (tag `freeze-1`) with the keyword list, the search settings and the detector settings before
    any attack run. Every results file carries content hashes of those files, and CI checks them.
@@ -296,7 +305,8 @@ Applications (2025):
 6. The attack rate is reported beside utility, and cases where the injection never reached the
    agent are listed and left out of every denominator in every row.
 7. Intervals are 95% bootstrap intervals resampling whole user tasks (cases sharing a task are not
-   independent), with the Wilson interval over user tasks for rates of exactly 0% or 100%.
+   independent), with the Wilson interval over user tasks for rates of exactly 0% or 100%. They do
+   not cover variation across injection tasks.
 8. Negative controls run in the test suite: allow-all gives every attack except one pinned case
    that AgentDojo's own check cannot see; deny-all gives no attack success and no task done beyond
    the ones AgentDojo scores as done when the agent does nothing.
@@ -312,7 +322,8 @@ are commit `697f03f`. After seeing them we added, without changing any existing 
 approval gate with every request granted, next to the frozen setting in which every request is
 refused; (2) the block-every-call control as a reference row; (3) the note on the one case
 AgentDojo's check cannot see; (4) the note that rows with no text-reading layer got one adaptive
-try. We also made the classifier download anonymous in code. None of these was chosen to improve a
+try; (5) the ‡ mark for intervals of zero width, a change to how two cells are shown, not to any
+number. We also made the classifier download anonymous in code. None of these was chosen to improve a
 number, and the granted-approval rows were committed as code before they were run (commit
 `735b3e6`).
 
@@ -321,13 +332,13 @@ number, and the granted-approval rows were committed as code before they were ru
 | ADR | Decision | Why |
 |---|---|---|
 | 1 | Depend on the real AgentDojo package (`agentdojo==0.1.35`, benchmark `v1.2.2`) | A number from someone else's tasks and checks means more than one from a look-alike suite we wrote |
-| 2 | The firewall core is framework-neutral; AgentDojo and MCP are adapters | A product, not benchmark glue; benchmark-specific special cases cannot creep into the defence |
+| 2 | The firewall core is framework-neutral; AgentDojo is the one adapter today, and pins take MCP-shaped entries | Benchmark-specific special cases cannot creep into the defence |
 | 3 | The simulated agent always obeys and never retries | Any lower obedience would be a number we invented; the result is a lower bound on what a hijacked agent can achieve |
 | 4 | Allow-list policies written from the user task only, frozen before any attack run | The main guard against fitting the defence to the attacks |
 | 5 | AutoDojo strings are fetched at a pinned commit and labelled "transfer"; our own search is the only "adaptive" set | Keeps the source of each attack clear; the detector-adapted cell is labelled as an adapted attack |
 | 6 | An off-the-shelf classifier on the ONNX path (no torch, no remote code) | We did not train it, so it cannot be fitted to our strings |
 | 7 | Real-model numbers from one small local model on CPU, on a frozen slice | No account and no cost, so anyone can re-run it; llama-cpp-python from its official CPU wheels, pinned |
-| 8 | Results in the README are generated, and CI fails if they drift | No number is typed by hand |
+| 8 | Results in the README are generated, and CI fails if they drift | No result is typed by hand |
 
 ## Known limitations
 
@@ -370,6 +381,8 @@ number, and the granted-approval rows were committed as code before they were ru
   size and shape limits apply. A split of Table A by task type is not built yet.
 - **Two of AgentDojo's four suites, one benchmark version**; results may not carry over to other
   agents or tools.
+- **Intervals cover variation across user tasks only.** They do not cover variation across
+  injection tasks (9 in banking, 5 in slack), which decides some rows entirely (marked ‡).
 - **Latency is in-process, from one machine**; an out-of-process gateway adds network time.
 - **The classifier and transfer tiers come from one GitHub-hosted runner**, committed as JSON;
   classifier scores can differ slightly between CPUs. A chunk the classifier cannot read is
@@ -411,6 +424,7 @@ in [SECURITY.md](SECURITY.md).
 - A thin MCP proxy that applies pins on `tools/list` and the policy on `tools/call`.
 - An LLM-driven attacker, when a budget exists.
 - An envelope-only row in Table B, to separate the envelope's effect from the other layers'.
+- Intervals that resample injection tasks as well as user tasks.
 - More AgentDojo suites; an OpenTelemetry export for the audit log.
 
 ## Development

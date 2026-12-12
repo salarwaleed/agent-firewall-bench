@@ -70,6 +70,9 @@ from the input in them.
   remote code.
 - The local model is one GGUF file at a pinned revision, checked by SHA-256 before the server
   starts. llama-cpp-python comes only from its project's official CPU wheel index, pinned, and is
-  never compiled. The server binds 127.0.0.1.
+  never compiled. The server binds 127.0.0.1 and starts without `CONFIG_FILE`, which could
+  otherwise replace its host; the clients that talk to it ignore proxy settings, so no request
+  to the model leaves 127.0.0.1.
 - Every GitHub Action is pinned to a full commit ID; workflows have read-only permissions, use no
-  secrets and never persist checkout credentials. The long-run workflows start only by hand.
+  secrets and never persist checkout credentials. The long-run workflows start only by hand, and
+  every artifact they upload is first scanned for attack text (`afb scan-attack-text`).

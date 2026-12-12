@@ -3,7 +3,8 @@
 ## Reporting a vulnerability
 
 Please report security problems in the firewall code privately, through this repository's
-**Security** tab ("Report a vulnerability"). Do not open a public issue for them.
+**Security** tab: choose "Report a vulnerability" (GitHub's private vulnerability reporting). Do
+not open a public issue for them.
 
 ## Scope
 

@@ -78,8 +78,12 @@ jobs:
           nohup uv run afb local-server > runs/local/server.log 2>&1 &
       - name: Smoke tasks and seconds per case (waits for the server)
         run: uv run afb local-calibrate --out runs/local/calibration.json
-      - name: Upload the calibration (seconds and pass counts only)
+      - name: No attack text in the calibration file
+        id: scan
         if: always()
+        run: uv run afb scan-attack-text runs/local/calibration.json
+      - name: Upload the calibration (seconds and pass counts only)
+        if: always() && steps.scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-calibration-${{ github.run_attempt }}
@@ -158,8 +162,12 @@ jobs:
         env:
           USER_TASK: ${{ matrix.user_task }}
         run: uv run afb reproduce --mode local --user-task "$USER_TASK" --cases-dir cases
-      - name: Upload the case files (IDs, outcomes and counts only, never model or attack text)
+      - name: No attack text in the case files
+        id: scan
         if: always()
+        run: uv run afb scan-attack-text cases
+      - name: Upload the case files (IDs, outcomes and counts only, never model or attack text)
+        if: always() && steps.scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-cases-${{ matrix.user_task }}-${{ github.run_attempt }}
@@ -193,6 +201,8 @@ jobs:
         run: uv run afb merge --mode local --from shards
       - name: README blocks match the results
         run: uv run afb check-readme
+      - name: No attack text in Table B or the README
+        run: uv run afb scan-attack-text results/local README.md
       - name: Upload Table B and README
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

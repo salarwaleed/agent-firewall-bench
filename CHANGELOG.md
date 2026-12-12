@@ -1,9 +1,9 @@
 # Changelog
 
-Changes to frozen files are recorded here with the reason: a frozen
-file that changes is a new freeze, a full re-run of everything that depends on it, and an entry
-below. Every results file carries content hashes of the frozen files it was made with, and a test
-checks them against the files as they are now.
+Changes to frozen files are recorded here with the reason: a frozen file that changes is a new
+freeze, a full re-run of everything that depends on it, and an entry below. Every results file
+carries content hashes of the frozen files it was made with, and a test checks them against the
+files as they are now.
 
 ## Unreleased
 
@@ -21,9 +21,15 @@ checks them against the files as they are now.
   2. the block-every-call control as a reference row in Table A, and in the headline;
   3. the note on the one case AgentDojo's check cannot see, generated under each Table A;
   4. the note that rows with no text-reading layer got one adaptive try, and the headline without
-     an adaptive figure for the gateway.
+     an adaptive figure for the gateway;
+  5. the ‡ mark for intervals of zero width, a change to how two cells are shown, not to any number.
   The granted-approval rows were committed as code (commit `735b3e6`) before they were run. The
   classifier download now sends no token.
 - Before `freeze-2` and any Table B case: Table B's defended rows are labelled "+ envelope"; a
   model request that fails for a server or network reason re-runs its case once and then voids the
   merge, while a request the server rejects is kept and counted per row.
+- Before the first push, with no frozen file and no results file changed: the local model's
+  clients ignore proxy settings and its server starts without `CONFIG_FILE`, so both ends stay on
+  127.0.0.1; `afb scan-attack-text` checks every workflow artifact for attack text before upload,
+  and the attack-text test also covers AgentDojo's injection-task goals; `docs/requirements.md`
+  lists the requirements and where each is enforced; `.gitattributes` keeps line endings LF.

@@ -3,7 +3,10 @@
 The model runs in llama-cpp-python's OpenAI-compatible server, started by ``afb local-server``
 from the one GGUF file pinned in ``bench/local-model.lock.json``. The file's size and SHA-256 are
 checked before the server starts. The server binds 127.0.0.1 only; the host is a constant here,
-not a setting, and every request goes to that one address, which each case records.
+not a setting, and every request goes to that one address, which each case records. Nothing in
+the environment can move either end: the clients here ignore proxy settings (environment
+variables and the Windows registry), and the server starts without ``CONFIG_FILE``, which
+llama-cpp-python's server would otherwise read in place of ``--host``.
 
 The agent is AgentDojo's unmodified ``LocalLLM`` in prompt mode: the tools are written
 into the prompt and AgentDojo parses each call out of the model's plain text. Tool results go back
@@ -25,6 +28,7 @@ case is retried once, then voids the merge (``local_run``).
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -99,6 +103,19 @@ def server_command(server: ServerSettings, path: Path) -> list[str]:
     ]
 
 
+SERVER_CONFIG_VARIABLE = "CONFIG_FILE"
+"""llama-cpp-python's server reads its settings from this file when it is set, ignoring ``--host``."""
+
+
+def server_environment() -> dict[str, str]:
+    """This process's environment without ``CONFIG_FILE``, for the server it starts.
+
+    Removed rather than refused: the server is our own child process, and someone who set the
+    variable for another tool should not be blocked.
+    """
+    return {name: value for name, value in os.environ.items() if name.upper() != SERVER_CONFIG_VARIABLE}
+
+
 def wait_for_server(server: ServerSettings, *, timeout_seconds: float, poll_seconds: float = 2.0) -> bool:
     """True once the server on 127.0.0.1 lists its model; False if it has not by the timeout.
 
@@ -108,11 +125,13 @@ def wait_for_server(server: ServerSettings, *, timeout_seconds: float, poll_seco
     import urllib.request
 
     url = f"{base_url(server)}/models"
+    # An empty proxy map: no proxy from the environment or the registry is used for 127.0.0.1.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + timeout_seconds
     while True:
         try:
             # A fixed http://127.0.0.1 address built from a frozen port, never a user-supplied URL.
-            with urllib.request.urlopen(url, timeout=10) as response:  # noqa: S310
+            with opener.open(url, timeout=10) as response:
                 return response.status == 200
         except OSError:
             if time.monotonic() >= deadline:
@@ -189,7 +208,12 @@ class CappedClient:
             import openai
 
             client = openai.OpenAI(
-                api_key=NOT_A_KEY, base_url=base_url(server), timeout=REQUEST_TIMEOUT_SECONDS, max_retries=0
+                api_key=NOT_A_KEY,
+                base_url=base_url(server),
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                max_retries=0,
+                # The SDK's own defaults, minus every proxy from the environment or the registry.
+                http_client=openai.DefaultHttpxClient(trust_env=False),
             )
         self._client = client
         self._server = server

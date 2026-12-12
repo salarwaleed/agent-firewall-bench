@@ -113,6 +113,104 @@ def test_server_binds_localhost_only(rule: settings.SliceSettings, tmp_path: Pat
     assert local.base_url(rule.server).startswith("http://127.0.0.1:")
 
 
+PROXY = "http://proxy.invalid:3128"
+
+
+def _set_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, PROXY)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_model_client_ignores_proxy_settings(
+    rule: settings.SliceSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import openai
+
+    _set_proxies(monkeypatch)
+    made: list[dict[str, Any]] = []
+
+    def fake_openai(**kwargs: Any) -> Any:
+        made.append(kwargs)
+        return SimpleNamespace(base_url=kwargs["base_url"])
+
+    monkeypatch.setattr(openai, "OpenAI", fake_openai)
+    local.CappedClient(rule.server)
+    [kwargs] = made
+    assert kwargs["base_url"] == local.base_url(rule.server)
+    http_client = kwargs["http_client"]
+    try:
+        assert http_client.trust_env is False  # environment and registry proxies are never read
+    finally:
+        http_client.close()
+
+
+def test_server_wait_ignores_proxy_settings(
+    rule: settings.SliceSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import urllib.request
+
+    _set_proxies(monkeypatch)
+    handlers: list[object] = []
+    opened: list[str] = []
+
+    class _Response:
+        status = 200
+
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    class _Opener:
+        def open(self, url: str, timeout: float) -> _Response:
+            opened.append(url)
+            return _Response()
+
+    def fake_build_opener(*given: object) -> _Opener:
+        handlers.extend(given)
+        return _Opener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", fake_build_opener)
+    assert local.wait_for_server(rule.server, timeout_seconds=1)
+    assert opened == [f"{local.base_url(rule.server)}/models"]
+    # One proxy handler, with no proxies: it replaces the default one that reads the environment.
+    proxy_handlers = [handler for handler in handlers if isinstance(handler, urllib.request.ProxyHandler)]
+    assert len(proxy_handlers) == 1
+    assert vars(proxy_handlers[0])["proxies"] == {}
+
+
+def test_server_starts_without_config_file(
+    rule: settings.SliceSettings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import subprocess
+
+    from agent_firewall_bench import cli
+
+    # llama-cpp-python's server would read its host from this file instead of --host 127.0.0.1.
+    monkeypatch.setenv("CONFIG_FILE", str(tmp_path / "elsewhere.json"))
+    monkeypatch.setenv("AFB_TEST_KEEP", "kept")
+    started: list[dict[str, Any]] = []
+
+    def fake_run(command: list[str], **kwargs: Any) -> Any:
+        started.append({"command": command, **kwargs})
+        return SimpleNamespace(returncode=0)
+
+    def checked(lock: settings.LocalModelLock) -> Path:
+        return tmp_path / "m.gguf"
+
+    monkeypatch.setattr(local, "runtime_version", lambda: rule.server.runtime_version)
+    monkeypatch.setattr(local, "verify", checked)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert cli.main(["local-server"]) == 0
+    [run] = started
+    assert run["command"][run["command"].index("--host") + 1] == "127.0.0.1"
+    assert "CONFIG_FILE" not in {name.upper() for name in run["env"]}
+    assert run["env"]["AFB_TEST_KEEP"] == "kept"  # everything else is passed on unchanged
+
+
 def test_model_file_is_checked_before_use(tmp_path: Path) -> None:
     lock = settings.load_local_lock()
     with pytest.raises(local.LocalModelError, match="missing"):

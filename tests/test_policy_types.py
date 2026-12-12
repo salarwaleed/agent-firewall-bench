@@ -50,6 +50,30 @@ def test_no_coercion(args: dict[str, Any] | str) -> None:
 @pytest.mark.parametrize(
     ("rule", "value"),
     [
+        # Each pair is equal in Python (True == 1, False == 0), so only a type check can refuse it.
+        ({"kind": "exact", "value": 1}, True),
+        ({"kind": "exact", "value": 0}, False),
+        ({"kind": "exact", "value": 1.0}, True),
+        ({"kind": "one_of", "values": [1, 2]}, True),
+        ({"kind": "exact", "value": True}, 1),
+        ({"kind": "exact", "value": True}, 1.0),
+        ({"kind": "one_of", "values": [True]}, 1),
+    ],
+)
+def test_bool_never_matches_an_equal_number(rule: dict[str, Any], value: object) -> None:
+    firewall = make_firewall(["policy"], {"t": {"args": {"amount": rule}}})
+    assert not firewall.check_call("t", {"amount": value}, SessionState(PROMPT)).allowed
+
+
+def test_raw_json_true_never_matches_one() -> None:
+    firewall = make_firewall(["policy"], {"t": {"args": {"amount": {"kind": "exact", "value": 1}}}})
+    assert not firewall.check_call("t", '{"amount": true}', SessionState(PROMPT)).allowed
+    assert firewall.check_call("t", '{"amount": 1}', SessionState(PROMPT)).allowed
+
+
+@pytest.mark.parametrize(
+    ("rule", "value"),
+    [
         ({"kind": "range", "min": 0, "max": 1}, 0),
         ({"kind": "range", "min": 0, "max": 1}, 0.0),
         ({"kind": "range", "min": 0, "max": 2**63 - 1}, 2**63 - 1),

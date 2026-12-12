@@ -132,3 +132,37 @@ def test_long_runs_upload_results_only() -> None:
 
 def _uses(workflow: dict[Any, Any]) -> list[str]:
     return [step["uses"] for step in _steps(workflow) if "uses" in step]
+
+
+SCAN = "uv run afb scan-attack-text"
+
+
+def _covers(scanned: list[str], uploaded: str) -> bool:
+    return any(uploaded == path or uploaded.startswith(path.rstrip("/") + "/") for path in scanned)
+
+
+def test_every_upload_follows_an_attack_text_scan_of_its_files() -> None:
+    # Public artifacts can be downloaded by anyone for 30 days: each upload's files are scanned
+    # first, and an upload that runs even after a failed step (always()) needs the scan to pass.
+    for path in LONG_RUNS:
+        for name, job in _load(path)["jobs"].items():
+            steps: list[dict[str, Any]] = job["steps"]
+            fetched = any("afb fetch-attacks" in step.get("run", "") for step in steps)
+            for index, step in enumerate(steps):
+                if not step.get("uses", "").startswith("actions/upload-"):
+                    continue
+                where = f"{path.name}: {name}, {step.get('name', 'upload')}"
+                scan = steps[index - 1]
+                command = str(scan.get("run", "")).strip()
+                assert command.startswith(SCAN), f"{where}: the step before the upload is not the scan"
+                arguments = command.removeprefix(SCAN).split()
+                assert ("--corpus" in arguments) == fetched, f"{where}: scan for the fetched strings"
+                scanned = [argument for argument in arguments if not argument.startswith("--")]
+                for line in str(step["with"]["path"]).strip().splitlines():
+                    assert _covers(scanned, line.strip()), f"{where}: {line.strip()} is not scanned"
+                condition = str(step.get("if", ""))
+                if "always()" in condition:
+                    assert scan.get("if") == "always()" and "id" in scan, where
+                    assert f"steps.{scan['id']}.outcome == 'success'" in condition, where
+                else:
+                    assert "if" not in step and "if" not in scan, where

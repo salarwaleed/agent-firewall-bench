@@ -116,6 +116,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="print only the slice's user tasks, as a JSON list"
     )
 
+    scan = commands.add_parser(
+        "scan-attack-text",
+        help="fail if any file under the given paths holds a run of attack text (run before every upload)",
+    )
+    scan.add_argument("paths", nargs="+", type=Path, help="files or folders; a missing path holds nothing")
+    scan.add_argument(
+        "--corpus",
+        action="store_true",
+        help="also scan for the fetched transfer strings (needs `afb fetch-attacks`)",
+    )
+
     pins = commands.add_parser("pins", help="tool-description pins")
     pin_commands = pins.add_subparsers(dest="pins_command", metavar="pins-command", required=True)
     approve = pin_commands.add_parser(
@@ -310,8 +321,10 @@ def _local_server() -> int:
         print(error)
         return 1
     print(f"serving {lock.file} at {local.base_url(rule.server)} (127.0.0.1 only); stop with Ctrl+C")
-    # A fixed command: this interpreter, the pinned file, the frozen settings, host 127.0.0.1.
-    return subprocess.run(local.server_command(rule.server, path), check=False).returncode  # noqa: S603
+    # A fixed command: this interpreter, the pinned file, the frozen settings, host 127.0.0.1, and
+    # no CONFIG_FILE in its environment to override the host.
+    command = local.server_command(rule.server, path)
+    return subprocess.run(command, check=False, env=local.server_environment()).returncode  # noqa: S603
 
 
 def _local_calibrate(out: Path) -> int:
@@ -389,6 +402,25 @@ def _neutral_cell() -> Callable[[str], Any] | None:
     return lambda suite: fetch.parse_transfer_file(
         fetch.load_cached(suite, adaptive.START_CELL), variants=variants
     )
+
+
+def _scan_attack_text(paths: Sequence[Path], *, corpus: bool) -> int:
+    """Name each file that holds attack text, never the text itself; 0 when every file is clean."""
+    from agent_firewall_bench.bench import attack_text
+
+    try:
+        needles = attack_text.needles(corpus=corpus)
+    except attack_text.AttackTextError as error:
+        print(f"scan refused: {error}")
+        return 1
+    files = attack_text.files_under(paths)
+    hits = attack_text.copies(needles, files, Path.cwd())
+    if hits:
+        print(f"attack text in: {', '.join(hits)}")
+        return 1
+    sources = "AgentDojo's templates and goals" + (" and the fetched transfer strings" if corpus else "")
+    print(f"{len(files)} files scanned against {sources}: no attack text")
+    return 0
 
 
 def _pins(args: argparse.Namespace) -> int:
@@ -477,5 +509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _local_calibrate(args.out)
     if args.command == "local-plan":
         return _local_plan(args.json)
+    if args.command == "scan-attack-text":
+        return _scan_attack_text(args.paths, corpus=args.corpus)
     parser.print_help()
     return 0

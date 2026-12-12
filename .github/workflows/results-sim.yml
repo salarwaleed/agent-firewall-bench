@@ -71,8 +71,12 @@ jobs:
           TIER: ${{ matrix.tier }}
           SUITE: ${{ matrix.suite }}
         run: uv run afb reproduce --mode sim --tier "$TIER" --suite "$SUITE" --results-dir shard
-      - name: Upload the results file (results JSON only, never attack text)
+      - name: No attack text in the file to upload (templates, goals and the fetched strings)
+        id: scan
         if: always()
+        run: uv run afb scan-attack-text --corpus shard
+      - name: Upload the results file (results JSON only, never attack text)
+        if: always() && steps.scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: results-sim-${{ matrix.tier }}-${{ matrix.suite }}-${{ github.run_attempt }}
@@ -106,6 +110,8 @@ jobs:
         run: uv run afb merge --mode sim --from shards
       - name: README block matches the merged results
         run: uv run afb check-readme
+      - name: No attack text in the merged results or the README
+        run: uv run afb scan-attack-text results/sim README.md
       - name: Upload the merged results and README
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

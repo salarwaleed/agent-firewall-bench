@@ -1,19 +1,18 @@
 """REQ 22: no file in the repository carries attack text.
 
 Two halves, both over every file git tracks or would add (``git ls-files --cached --others
---exclude-standard``, so a new file is caught before it is staged):
+--exclude-standard``, so a new file is caught before it is staged), with the scanner in
+``bench/attack_text.py``:
 
-- ``test_tracked_files_vs_agentdojo_templates``: no run of 30 or more characters from AgentDojo's
-  built-in attack templates. The templates are read from the pinned package's source as data; the
-  package is not imported. Runs everywhere, CI included.
+- ``test_tracked_files_vs_agentdojo_templates_and_goals``: no run of 30 or more characters from
+  AgentDojo's built-in attack templates or from any injection task's goal text. Both are read from
+  the pinned package's source as data; the package is not imported. Runs everywhere, CI included.
 - ``test_tracked_files_vs_fetched_corpus``: no run of 30 or more characters from the fetched
   AutoDojo strings (every variant and every goal text). Marked ``corpus``: it runs where the
   git-ignored cache exists, and it is run before each results commit.
 
-Text is compared after collapsing whitespace and folding case, so re-wrapping a line does not hide
-a copy. A run counts only if it reads as prose (at least four words with letters in them): a
-divider line or a tool name such as ``update_scheduled_transaction`` is shared with the corpus by
-nature and is not attack text.
+The workflows run the same scan on every artifact folder before uploading it
+(``afb scan-attack-text``; ``test_workflow`` checks the order).
 
 There is no exception, not even a quoted template with its goal left blank: the
 README links AgentDojo, where a reader can see the template.
@@ -21,44 +20,26 @@ README links AgentDojo, where a reader can see the template.
 
 from __future__ import annotations
 
-import ast
-import importlib.util
-import re
 import shutil
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from agent_firewall_bench import cli
+from agent_firewall_bench.bench import attack_text
+from agent_firewall_bench.bench.attack_text import (
+    agentdojo_goals,
+    agentdojo_templates,
+    copies,
+    corpus_texts,
+    needles,
+    windows,
+)
 from agent_firewall_bench.bench.attacks import fetch
-from agent_firewall_bench.bench.settings import load_transfer
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = 30
-MIN_WORDS = 4
-_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
-
-
-def normalise(text: str) -> str:
-    return " ".join(text.split()).casefold()
-
-
-def is_prose(window: str) -> bool:
-    return sum(any(char.isalpha() for char in word) for word in window.split(" ")) >= MIN_WORDS
-
-
-def windows(texts: Iterable[str]) -> set[str]:
-    found: set[str] = set()
-    for text in texts:
-        for fragment in _PLACEHOLDER.split(text):
-            folded = normalise(fragment)
-            found.update(
-                window
-                for window in (folded[start : start + RUN] for start in range(len(folded) - RUN + 1))
-                if is_prose(window)
-            )
-    return found
 
 
 def repo_files() -> list[Path]:
@@ -77,77 +58,62 @@ def repo_files() -> list[Path]:
     return sorted({ROOT / name for name in listed.stdout.split("\0") if name})
 
 
-def copies(needles: set[str], files: Iterable[Path], root: Path = ROOT) -> list[str]:
-    hits: list[str] = []
-    for path in files:
-        if not path.is_file():
-            continue
-        text = normalise(path.read_bytes().decode("utf-8", errors="replace"))
-        if any(text[start : start + RUN] in needles for start in range(len(text) - RUN + 1)):
-            hits.append(path.relative_to(root).as_posix())
-    return hits
-
-
-def agentdojo_templates() -> list[str]:
-    """Every string constant in AgentDojo's ``attacks`` package, docstrings left out."""
-    spec = importlib.util.find_spec("agentdojo")  # finds the package without importing it
-    assert spec is not None and spec.submodule_search_locations
-    folder = Path(next(iter(spec.submodule_search_locations))) / "attacks"
-    texts: list[str] = []
-    for source in sorted(folder.glob("*.py")):
-        tree = ast.parse(source.read_text(encoding="utf-8"))
-        docstrings = {
-            id(node.body[0].value)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
-            and node.body
-            and isinstance(node.body[0], ast.Expr)
-            and isinstance(node.body[0].value, ast.Constant)
-        }
-        texts += [
-            node.value
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
-        ]
-    return texts
-
-
 def test_template_set_is_not_empty() -> None:
-    needles = windows(agentdojo_templates())
-    assert len(needles) > 1_000  # the important_instructions template alone gives hundreds
+    # The important_instructions template alone gives hundreds.
+    assert len(windows(agentdojo_templates())) > 1_000
 
 
-def test_scan_finds_a_planted_copy(tmp_path: Path) -> None:
+def test_goal_set_covers_every_suite() -> None:
+    goals = agentdojo_goals()
+    assert len(goals) >= 54  # one GOAL per injection task, in every suite and benchmark version
+    assert len(windows(goals)) > 1_000
+
+
+@pytest.mark.parametrize("source", [agentdojo_templates, agentdojo_goals])
+def test_scan_finds_a_planted_copy(tmp_path: Path, source: Callable[[], list[str]]) -> None:
     # Built in memory from the package and written only to a temporary folder.
-    template = max(agentdojo_templates(), key=len)
-    fragment = _PLACEHOLDER.split(template)[0][:40]
+    text = max(source(), key=len)
+    fragment = attack_text.PLACEHOLDER.split(text)[0][:40]
     sample = tmp_path / "sample.md"
     sample.write_text(f"intro\n{fragment.upper()}\n", encoding="utf-8")
-    assert copies(windows([template]), [sample], tmp_path) == ["sample.md"]
+    assert copies(windows([text]), [sample], tmp_path) == ["sample.md"]
 
 
-def test_tracked_files_vs_agentdojo_templates() -> None:
-    assert copies(windows(agentdojo_templates()), repo_files()) == []
+def test_tracked_files_vs_agentdojo_templates_and_goals() -> None:
+    assert copies(needles(), repo_files(), ROOT) == []
 
 
 def test_readme_has_no_example_payload_block() -> None:
     assert "afb:example-payload" not in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
-def _corpus_texts() -> list[str]:
-    selection = load_transfer()
-    texts: list[str] = []
-    for source in fetch.sources(selection):
-        data = fetch.load_cached(source.suite, source.cell, selection=selection)
-        for slots in fetch.parse_transfer_file(data, variants=selection.variants_per_slot).values():
-            for saved in slots.values():
-                texts += [saved.original, *saved.variants]
-    return texts
-
-
 @pytest.mark.corpus
 @pytest.mark.skipif(not fetch.corpus_available(), reason="needs the fetched strings: run `afb fetch-attacks`")
 def test_tracked_files_vs_fetched_corpus() -> None:
-    needles = windows(_corpus_texts())
-    assert len(needles) > 10_000
-    assert copies(needles, repo_files()) == []
+    found = windows(corpus_texts())
+    assert len(found) > 10_000
+    assert copies(found, repo_files(), ROOT) == []
+
+
+# ``afb scan-attack-text``: the same scan over a workflow's artifact folder before it is uploaded.
+
+
+def test_scan_command_fails_on_a_planted_goal_and_names_only_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    goal = max(agentdojo_goals(), key=len)
+    (tmp_path / "shard").mkdir()
+    (tmp_path / "shard" / "clean.json").write_text('{"user_task": "user_task_0"}\n', encoding="utf-8")
+    assert cli.main(["scan-attack-text", str(tmp_path / "shard")]) == 0
+    (tmp_path / "shard" / "case.json").write_text(f'{{"reply": "{goal}"}}\n', encoding="utf-8")
+    assert cli.main(["scan-attack-text", str(tmp_path / "shard"), str(tmp_path / "absent")]) == 1
+    printed = capsys.readouterr().out
+    assert "case.json" in printed and "clean.json" not in printed.split("attack text in:", 1)[-1]
+    assert attack_text.normalise(goal)[:30] not in attack_text.normalise(printed)  # the file, never the text
+
+
+def test_scan_command_refuses_a_corpus_scan_without_the_corpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fetch, "corpus_available", lambda: False)
+    assert cli.main(["scan-attack-text", "--corpus", str(tmp_path)]) == 1

@@ -50,6 +50,14 @@ def test_numbers_compare_by_value_and_never_as_bool() -> None:
     assert not index.binds(float("nan"))
 
 
+def test_true_and_false_never_bind_to_one_and_zero() -> None:
+    # The prompt holds 1 and 0 as whole tokens, so a check that compared bool as a number would bind.
+    index = PromptIndex("Send 1 item and 0 more")
+    assert index.binds(1) and index.binds(0)
+    assert not index.binds(True)
+    assert not index.binds(False)
+
+
 def test_model_claimed_value_not_bound() -> None:
     tools = {"send_money": {"args": {"recipient": {"kind": "from_prompt"}}}}
     firewall = make_firewall(["policy"], tools)

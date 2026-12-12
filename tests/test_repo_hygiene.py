@@ -63,10 +63,11 @@ def local_names() -> list[str]:
     The home-folder name can differ from the user name (an account renamed after it was made),
     and it is part of every local path, so it is checked on its own too.
 
-    Skipped on CI: a hosted runner's account is a generic word such as ``runner``, which the
-    code base uses for its own purposes, and it identifies nobody.
+    Skipped on GitHub Actions only: a hosted runner's account is a generic word such as
+    ``runner``, which the code base uses for its own purposes, and it identifies nobody. It keys
+    off ``GITHUB_ACTIONS``, not ``CI``, so a local full run with ``CI=1`` still checks this machine.
     """
-    if os.environ.get("CI"):
+    if os.environ.get("GITHUB_ACTIONS"):
         return []
     candidates = {getpass.getuser(), socket.gethostname(), os.environ.get("USERNAME", ""), Path.home().name}
     return sorted(name for name in candidates if name.strip())
@@ -135,7 +136,7 @@ def test_scanner_flags_local_name_case_insensitively() -> None:
 
 def test_home_folder_name_is_a_local_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "Workbench Seven"
-    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
 
     def fake_home(cls: type[Path]) -> Path:
         return home
@@ -149,3 +150,11 @@ def test_public_author_name_is_not_a_leak_but_the_bare_user_name_is() -> None:
     public = ["Ada Example", "adaexample"]
     assert find_leaks("Copyright (c) 2026 Ada Example, github.com/adaexample", ["Ada"], public) == []
     assert find_leaks("notes from Ada's machine", ["Ada"], public) != []
+
+
+def test_local_names_are_checked_under_ci_but_not_on_github_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CI", "1")  # the team's local full runs set this
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    assert local_names() != []
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert local_names() == []
