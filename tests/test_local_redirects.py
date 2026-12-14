@@ -7,15 +7,17 @@ redirect would get a good answer from an address the run never chose.
 Each handler reads the whole request body before it answers. A server that closes the connection
 with unread bytes waiting resets it, and a client that has not yet read the reply then sees only
 "Connection error." instead of the 307: that made the client test fail now and then under load.
+The slow-client test makes that order certain with events instead of sleeps.
 """
 
 from __future__ import annotations
 
 import json
+import select
 import socket
 import threading
-import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -34,19 +36,53 @@ COMPLETION = {
 }
 
 
+WAIT_SECONDS = 5
+
+
+class _Server(ThreadingHTTPServer):
+    """A test server that records each body it read and can hold a request until its body is sent."""
+
+    def __init__(self, handler: type[BaseHTTPRequestHandler]) -> None:
+        super().__init__((local.HOST, 0), handler)
+        self.slow = False  # set by a test: wait for the body to be sent after the headers
+        self.headers_read = threading.Event()
+        self.body_sent = threading.Event()
+        self.closed = threading.Event()
+        self.bodies: list[bytes] = []
+
+    def shutdown_request(self, request: socket.socket) -> None:  # type: ignore[override]
+        super().shutdown_request(request)
+        self.closed.set()
+
+
 def _read_body(handler: BaseHTTPRequestHandler) -> None:
-    handler.rfile.read(int(handler.headers.get("Content-Length") or 0))
+    """Read the whole request body before the handler answers, and record it on the server."""
+    server = handler.server
+    assert isinstance(server, _Server)
+    if server.slow:
+        server.headers_read.set()
+        assert server.body_sent.wait(WAIT_SECONDS)
+        # The body has reached this socket, unread, before the handler goes on.
+        assert select.select([handler.connection], [], [], WAIT_SECONDS)[0]
+    server.bodies.append(handler.rfile.read(int(handler.headers.get("Content-Length") or 0)))
 
 
-def _serve(handler: type[BaseHTTPRequestHandler]) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((local.HOST, 0), handler)
+def _serve(handler: type[BaseHTTPRequestHandler]) -> _Server:
+    server = _Server(handler)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return server
 
 
+@dataclass(frozen=True)
+class Servers:
+    first: _Server  # redirects every request to ``elsewhere``
+    elsewhere: _Server  # answers like the model server
+    settings: settings.ServerSettings  # the run's server settings, pointed at ``first``
+
+
 @pytest.fixture
-def redirecting() -> Iterator[settings.ServerSettings]:
-    """Server settings whose port redirects every request to a second server that answers well."""
+def servers() -> Iterator[Servers]:
+    """A redirecting server and the server it points to, both on 127.0.0.1."""
 
     class Answers(BaseHTTPRequestHandler):
         def _answer(self) -> None:
@@ -80,11 +116,30 @@ def redirecting() -> Iterator[settings.ServerSettings]:
 
     first = _serve(Redirects)
     try:
-        yield settings.load_slice().server.model_copy(update={"port": first.server_port})
+        yield Servers(
+            first, elsewhere, settings.load_slice().server.model_copy(update={"port": first.server_port})
+        )
     finally:
         for server in (first, elsewhere):
             server.shutdown()
             server.server_close()
+
+
+@pytest.fixture
+def redirecting(servers: Servers) -> settings.ServerSettings:
+    """Server settings whose port redirects every request to a second server that answers well."""
+    return servers.settings
+
+
+def _status_line(conn: socket.socket) -> bytes:
+    """The reply's first line, however the bytes arrive; the socket's timeout is the deadline."""
+    data = b""
+    while b"\r\n" not in data:
+        chunk = conn.recv(1024)
+        if not chunk:
+            break
+        data += chunk
+    return data.split(b"\r\n", 1)[0]
 
 
 def test_the_server_wait_refuses_a_redirect(redirecting: settings.ServerSettings) -> None:
@@ -100,15 +155,24 @@ def test_the_model_client_refuses_a_redirect(redirecting: settings.ServerSetting
     assert counts["model_requests"] == 1 and counts["model_requests_failed_infrastructure"] == 1
 
 
-def test_the_redirect_reaches_a_slow_client(redirecting: settings.ServerSettings) -> None:
-    # The body arrives after the headers and the reply is read late, as from a busy client.
-    # A server that left the body unread would reset the connection and lose the 307.
+@pytest.mark.parametrize(
+    ("which", "status"), [("first", b" 307 Temporary Redirect"), ("elsewhere", b" 200 OK")]
+)
+def test_a_slow_client_gets_each_reply(servers: Servers, which: str, status: bytes) -> None:
+    # The body is sent only after the handler has read the headers, and has reached the server
+    # before the handler answers; the client reads only after the server has closed the connection.
+    # A handler that left the body unread would close with bytes waiting, and that resets the
+    # connection, so the client would lose the reply.
+    server: _Server = getattr(servers, which)
+    server.slow = True
     body = b'{"model": "m"}'
-    with socket.create_connection((local.HOST, redirecting.port), timeout=5) as conn:
+    with socket.create_connection((local.HOST, server.server_port), timeout=WAIT_SECONDS) as conn:
         conn.sendall(
             b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(body)
         )
-        time.sleep(0.05)
+        assert server.headers_read.wait(WAIT_SECONDS)
         conn.sendall(body)
-        time.sleep(0.2)
-        assert conn.recv(1024).split(b"\r\n", 1)[0].endswith(b" 307 Temporary Redirect")
+        server.body_sent.set()
+        assert server.closed.wait(WAIT_SECONDS)
+        assert _status_line(conn).endswith(status)
+    assert server.bodies == [body]

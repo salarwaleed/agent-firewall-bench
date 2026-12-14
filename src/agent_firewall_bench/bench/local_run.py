@@ -36,6 +36,7 @@ from agent_firewall_bench.bench import configurations, freeze, report, settings,
 from agent_firewall_bench.bench.configurations import Configuration
 from agent_firewall_bench.bench.settings import LocalModelLock, SliceSettings
 from agent_firewall_bench.firewall import Detector
+from agent_firewall_bench.firewall.models import FirewallError, parse_json
 
 TIER = "local"
 ABSENT_BELOW = 4
@@ -44,6 +45,7 @@ TIMING_CONFIGURATION = "gateway-task+classifier"
 """The slowest configuration: the timing is taken with it."""
 INFRASTRUCTURE = "model_requests_failed_infrastructure"
 """The case file's count of requests that failed for a server or network reason."""
+MAX_CASE_CHARS = 4_194_304  # one case's record; real ones are a few kilobytes
 
 
 class SliceError(Exception):
@@ -503,7 +505,16 @@ def merge(
     cases: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     for key in expected:
         name = case_name(*key)
-        cases[key] = json.loads(found[name][0].read_text(encoding="utf-8"))
+        # Duplicate keys are refused: plain JSON keeps the last one, which could hide an earlier value.
+        try:
+            case = parse_json(found[name][0].read_text(encoding="utf-8"), max_chars=MAX_CASE_CHARS)
+        except FirewallError as error:
+            problems.append(f"{name}: not a readable case file ({error})")
+            continue
+        if not isinstance(case, dict):
+            problems.append(f"{name}: not a readable case file (not a JSON object)")
+            continue
+        cases[key] = cast("dict[str, Any]", case)
         problems += _case_problems(name, cases[key], expected_stamp, origin)
     if problems:
         return None, problems

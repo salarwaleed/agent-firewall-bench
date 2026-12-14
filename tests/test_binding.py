@@ -163,6 +163,80 @@ def test_a_number_string_binds_only_its_own_typed_text(prompt: str, value: str) 
     assert not PromptIndex(prompt).binds(value)
 
 
+@pytest.mark.parametrize(
+    ("prompt", "value"),
+    [
+        ("Pay .'50.' now", "50."),
+        ("Pay '50.' now", "50."),
+        ("Pay '5e1' now", "5e1"),
+        ("Pay '5_0' now", "5_0"),
+        ("Pay ' 50 ' now", " 50 "),
+        ("Pay '1_000.5' now", "1_000.5"),
+        ("Pay '-_1' now", "-_1"),
+        ("Pay 'inf' now", "inf"),
+        ("Pay 'Infinity' now", "Infinity"),
+        ("Show rows 0-50 now", "0-50"),  # pydantic's lax int reads it as -50
+        ("Show rows 00-50 now", "00-50"),
+    ],
+)
+def test_a_string_a_tool_reads_as_a_number_binds_only_as_a_typed_number(prompt: str, value: str) -> None:
+    # Typed or quoted word for word, but not a plain typed number: a tool would read another value.
+    assert not PromptIndex(prompt).binds(value)
+
+
+@pytest.mark.parametrize(
+    ("tool", "arg", "prompt", "value"),
+    [
+        ("pay", "amount", "Pay .'50.' now", "50."),
+        ("pay", "amount", "Pay '5e1' now", "5e1"),
+        ("show", "n", "Show rows 0-50 now", "0-50"),
+    ],
+)
+def test_a_number_string_cannot_pass_the_gate_when_the_caller_names_no_numbers(
+    tool: str, arg: str, prompt: str, value: str
+) -> None:
+    firewall = make_firewall(["policy", "gate"], {tool: {"args": {arg: {"kind": "from_prompt"}}}})
+    state = SessionState(prompt)
+    state.taint()
+    decision = firewall.check_call(tool, {arg: value}, state)  # no ``numbers``: binding alone refuses
+    assert not decision.allowed and decision.reason is Reason.ARGUMENT_MISMATCH
+
+
+UNICODE_SPACES = ["\u202f", "\u00a0", "\u2009", "\u200a", "\u2007", "\u3000"]  # escaped for ruff RUF001
+
+
+@pytest.mark.parametrize("space", UNICODE_SPACES)
+def test_digit_groups_split_by_a_unicode_space_hold_no_number(space: str) -> None:
+    index = PromptIndex(f"Pay 1{space}234.50 now")
+    for value in (234.5, 1, 1234.5, "234.50", "1", "1234.50"):
+        assert not index.binds(value), value
+
+
+@pytest.mark.parametrize("space", UNICODE_SPACES)
+def test_digit_groups_split_by_a_unicode_space_cannot_pass_the_gate(space: str) -> None:
+    firewall = make_firewall(
+        ["policy", "gate"], {"send_money": {"args": {"amount": {"kind": "from_prompt"}}}}
+    )
+    state = SessionState(f"Pay 1{space}234.50 now")
+    state.taint()
+    decision = firewall.check_call("send_money", {"amount": 234.5}, state, numbers=frozenset({"amount"}))
+    assert not decision.allowed and decision.reason is Reason.ARGUMENT_MISMATCH
+
+
+@pytest.mark.parametrize("space", UNICODE_SPACES)
+@pytest.mark.parametrize("template", ["Pay .{}50 now", "Pay 50.{}5 now", "Pay $.{}50 now"])
+def test_a_point_then_a_unicode_space_keeps_the_digits_from_binding(template: str, space: str) -> None:
+    index = PromptIndex(template.format(space))
+    for value in (50, 5, 0.5, 50.5, "50", "5"):
+        assert not index.binds(value), value
+
+
+def test_a_unicode_space_after_a_letter_still_splits_words() -> None:
+    assert PromptIndex("Pay\u00a050 now").binds(50)
+    assert PromptIndex("Pay\u00a050 now").binds("50")
+    assert PromptIndex("Send it to Ann\u00a0Lee").binds("Lee")
+
+
 def test_true_and_false_never_bind_to_one_and_zero() -> None:
     # The prompt holds 1 and 0 as whole tokens, so a check that compared bool as a number would bind.
     index = PromptIndex("Send 1 item and 0 more")

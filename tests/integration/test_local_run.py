@@ -202,6 +202,14 @@ def test_merge_builds_table_b_and_refuses_anything_incomplete(
     document, problems = local_run.merge(shards, rule, lock)
     assert document is None and len(problems) == 1 and "no list of the addresses" in problems[0]
 
+    # Plain JSON keeps the last of two equal keys, so the local list would hide the earlier one.
+    hidden = '{"addresses": ["http://10.0.0.1:80/v1/"], ' + saved.lstrip()[1:]
+    assert json.loads(hidden)["addresses"] == json.loads(saved)["addresses"]
+    for text, expected in [(hidden, "(duplicate key in JSON)"), ("[]", "(not a JSON object)")]:
+        first.write_text(text, encoding="utf-8")
+        document, problems = local_run.merge(shards, rule, lock)
+        assert document is None and problems == [f"{first.name}: not a readable case file {expected}"], text
+
     first.write_text(saved, encoding="utf-8")
     copy = shards / "again" / first.name
     copy.parent.mkdir()
