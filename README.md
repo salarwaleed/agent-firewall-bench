@@ -354,7 +354,12 @@ A second round of that review found more security faults; their fixes are in com
 `851ee5e`, made before the next re-run of the core tier.
 
 A third round of that review found more; their fixes are in commit `9202915`, made
-before the final re-run of the core tier.
+before the final re-run of the core tier. A correction to that commit's message: a case file with
+a missing, empty or malformed address list makes the whole Table B merge refuse, not only that
+case.
+
+A fourth round found more; their fixes are in commit `017311d`, and the core tier was run again
+on them in commit `52d0cf3`. Only the timing columns changed.
 
 ## Design decisions
 
@@ -401,6 +406,17 @@ before the final re-run of the core tier.
 - **Strict string checking costs utility.** Banking `user_task_0` fails in both tiers because the
   bill's payment subject holds tab characters, which the firewall refuses in any argument; a real
   model copying that subject would be blocked the same way.
+- **Number binding reads plain typed decimals only.** A number grouped with ordinary spaces
+  (`1 234.50`) is read as two numbers, 1 and 234.50; one grouped with a no-break or other
+  non-ASCII space holds no number at all. Some rarer mixes still split a number the same way as an
+  ordinary space: a point, an invisible space and then a sign or quote before the digits
+  (`.`, U+200A, `$50`), or a zero-width character before the space (`1`, U+200B, U+202F,
+  `234.50`). Text that a tool could read as a number (`inf`, `nan`, `5e1`, `50.`) binds only if it
+  is a plain decimal the user typed, so a text argument holding exactly such a word never binds.
+  A plain decimal with more digits than a float holds (`0.30000000000000001`) still binds as
+  typed text, and a tool may round it on conversion. The benchmark's adapter is safe, because it
+  tells the firewall which arguments are numbers and a string is refused there; code that calls
+  the firewall directly must do the same.
 - **A gap in the policy language.** An optional argument can carry only one rule, so the suite
   policy cannot say "unchanged, or a value the user typed". It fixes the payee of a scheduled
   transaction to "unchanged", which breaks banking `user_task_15` in the suite tier (the per-task
@@ -432,10 +448,17 @@ before the final re-run of the core tier.
   exists; a later attempt that was void and uploaded nothing is not detected. A resumed Table B run
   skips case files that already exist without checking them; stale or failed ones are caught only
   at the merge. Table B case files are matched to their configuration and task by file name; the
-  merge does not compare the names stored inside each file.
+  merge does not compare the names stored inside each file. Each case file is read in full before
+  its size limit is checked. A case file that is not valid UTF-8 or is nested very deeply stops
+  the merge with an error instead of a listed problem, so no result is made from it. A number too
+  large for a float (`1e400`) is read as infinity; only the literal `NaN` and `Infinity` are
+  refused.
 - **Results are tied to code by commit only.** Result files record the hashes of the frozen
   settings files, not of the code or the dependency lock; results are tied to code only by the
   commit they are made at.
+- **The redirect tests send a 307 only.** Other 3xx codes are refused by the same client settings
+  and were checked by hand, but no test covers them. A caller that passes its own model client to
+  `CappedClient` takes over the proxy and redirect settings.
 - **The classifier and transfer tiers come from one GitHub-hosted runner**, committed as JSON;
   classifier scores can differ slightly between CPUs. A chunk the classifier cannot read is
   dropped, which counts as a defence win, and the caption reports how many.

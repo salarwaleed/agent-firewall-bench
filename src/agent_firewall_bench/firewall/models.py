@@ -147,7 +147,8 @@ def _reject_constant(_name: str) -> object:
 
 
 def parse_json(raw: str, *, max_chars: int) -> object:
-    """Parse JSON text once; duplicate keys, NaN, infinity and oversize text raise ``FirewallError``."""
+    """Parse JSON text once; duplicate keys, the literals ``NaN`` and ``Infinity``, and oversize text
+    raise ``FirewallError``. A number too large for a float (``1e400``) is read as infinity."""
     if len(raw) > max_chars:
         raise FirewallError("JSON text too large")
     try:
