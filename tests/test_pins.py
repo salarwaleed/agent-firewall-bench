@@ -206,4 +206,4 @@ def test_tools_list_shapes_and_atomic_lock_write(tmp_path: Path) -> None:
     lock = tmp_path / "pins.lock.json"
     write_lock(lock, lock_entries([entry()]))
     assert load_lock(lock) == lock_entries([entry()])
-    assert [path.name for path in tmp_path.iterdir()] == sorted(["tools.json", "pins.lock.json"])
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(["tools.json", "pins.lock.json"])
